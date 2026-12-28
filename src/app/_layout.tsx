@@ -1,0 +1,167 @@
+import '../../global.css';
+
+import { ClerkProvider, useAuth, useUser } from '@clerk/expo';
+import { tokenCache } from '@clerk/expo/token-cache';
+import { api } from '@convex/_generated/api';
+import { ConvexReactClient, useConvexAuth, useMutation, useQuery } from 'convex/react';
+import { ConvexProviderWithClerk } from 'convex/react-clerk';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
+import { ActivityIndicator, useColorScheme, View } from 'react-native';
+
+import { LockGate } from '@/lib/lock';
+import { useSetup } from '@/lib/setup';
+import { replayOutbox } from '@/lib/outbox';
+import { registerPush } from '@/lib/push';
+import { useLiveAccuracy, useLiveActivity } from '@/lib/live';
+import { toGlance, useWidgetSync } from '@/lib/widget';
+import { syncGeofences } from '@/tasks/geofence';
+import { startTracking } from '@/tasks/location';
+import { useRefreshOnTap } from '@/tasks/refresh';
+import { palette, people, ThemeVars } from '@/lib/theme';
+
+const convex = new ConvexReactClient(process.env.EXPO_PUBLIC_CONVEX_URL!);
+const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY!;
+
+function Routes() {
+  const { isAuthenticated, isLoading } = useConvexAuth();
+  const me = useQuery(api.users.me, isAuthenticated ? {} : 'skip');
+  const ensure = useMutation(api.users.ensure);
+  const { user: clerkUser } = useUser();
+  const fullName = clerkUser?.fullName ?? undefined;
+  const clerkEmail = clerkUser?.primaryEmailAddress?.emailAddress;
+  const setupDone = useSetup((x) => x.done);
+  const lockOk = useSetup((x) => x.lockOk);
+  const ready = !!me?.member && setupDone && lockOk;
+  const setToken = useMutation(api.push.setToken);
+  const places = useQuery(api.places.mine, ready ? {} : 'skip');
+  useRefreshOnTap();
+  const pair = useQuery(api.locations.pair, ready ? {} : 'skip');
+  useWidgetSync(pair?.partner && pair.distanceM != null ? toGlance({ name: pair.nickname ?? me?.partner?.name ?? 'Your partner', distanceM: pair.distanceM, at: pair.partner.recordedAt, place: pair.partner.placeName }) : null);
+  const live = useQuery(api.live.status, ready ? {} : 'skip');
+  const setLiveTokens = useMutation(api.live.setTokens);
+  useLiveAccuracy(!!live?.mine);
+  useLiveActivity(ready ? (live === undefined ? undefined : (live?.theirs ?? null)) : undefined, pair?.nickname ?? me?.partner?.name ?? 'Your partner', setLiveTokens);
+
+  // Idempotent. Restarts tracking after a reinstall-less relaunch; permission loss just throws and is ignored.
+  useEffect(() => {
+    if (!ready) return;
+    startTracking().catch(() => {});
+    registerPush(setToken).catch(() => {});
+    replayOutbox(convex).catch(() => {});
+  }, [ready, setToken]);
+
+  // Keeps the watched regions equal to my saved places.
+  useEffect(() => {
+    if (places) syncGeofences(places).catch(() => {});
+  }, [places]);
+
+  // First sign-in: create our users row, then `me` re-runs on its own.
+  useEffect(() => {
+    if (isAuthenticated && me === null) ensure({ name: fullName, email: clerkEmail }).catch(() => {});
+  }, [isAuthenticated, me, ensure, fullName, clerkEmail]);
+
+  // Rows made before the name was sent are called "Me"; fix them (and follow later renames in Clerk).
+  const stored = me?.user.name;
+  const storedEmail = me?.user.email;
+  useEffect(() => {
+    if (stored === undefined || !(fullName || clerkEmail)) return;
+    if ((fullName && stored !== fullName) || (clerkEmail && storedEmail !== clerkEmail)) ensure({ name: fullName, email: clerkEmail }).catch(() => {});
+  }, [fullName, clerkEmail, stored, storedEmail, ensure]);
+
+  if (isLoading || (isAuthenticated && !me)) {
+    return (
+      <View className="flex-1 items-center justify-center bg-bg">
+        <ActivityIndicator accessibilityLabel="Loading" />
+      </View>
+    );
+  }
+
+  const paired = !!me?.member;
+  return (
+    <Stack
+      screenOptions={{
+        headerShown: false,
+        // Mockup .nav: back chevron in the blue accent, centred 17px/650 title, no hairline.
+        headerBackButtonDisplayMode: 'minimal', // icon only, no "Back" text
+        headerTintColor: people.him,
+        headerShadowVisible: false,
+        headerTitleStyle: { fontSize: 17, fontWeight: '600' },
+      }}
+    >
+      <Stack.Protected guard={!isAuthenticated}>
+        <Stack.Screen name="sign-in" />
+      </Stack.Protected>
+      <Stack.Protected guard={isAuthenticated && !lockOk}>
+        <Stack.Screen name="applock" />
+      </Stack.Protected>
+      <Stack.Protected guard={isAuthenticated && lockOk && !paired}>
+        <Stack.Screen name="pair" />
+      </Stack.Protected>
+      <Stack.Protected guard={isAuthenticated && lockOk && paired && !setupDone}>
+        <Stack.Screen name="setup" />
+      </Stack.Protected>
+      <Stack.Protected guard={isAuthenticated && lockOk && paired && setupDone}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="settings" options={{ headerShown: true, title: 'Settings' }} />
+        <Stack.Screen name="note/[id]" options={{ headerShown: true, title: '' }} />
+        <Stack.Screen name="goal/[id]" options={{ headerShown: true, title: '' }} />
+        <Stack.Screen name="goal/new" options={{ headerShown: true, title: 'New goal' }} />
+        <Stack.Screen name="event/[id]" options={{ headerShown: true, title: '' }} />
+        <Stack.Screen name="event/new" options={{ headerShown: true, title: 'Event' }} />
+        <Stack.Screen name="background" options={{ headerShown: true, title: 'Background health' }} />
+        <Stack.Screen name="met" options={{ headerShown: true, title: 'Time together' }} />
+        <Stack.Screen name="milestones" options={{ headerShown: true, title: 'Milestones' }} />
+        <Stack.Screen name="naughty" options={{ animation: 'fade' }} />
+        <Stack.Screen name="moment/new" options={{ headerShown: true, title: 'New moment' }} />
+        <Stack.Screen name="moment/[id]" options={{ headerShown: true, title: '' }} />
+        <Stack.Screen name="unpair" options={{ headerShown: true, title: 'Unpair' }} />
+        <Stack.Screen name="places" options={{ headerShown: true, title: 'My places' }} />
+        <Stack.Screen name="partner" options={{ headerShown: true, title: '' }} />
+        <Stack.Screen name="nickname" options={{ headerShown: true, title: 'Nickname' }} />
+        <Stack.Screen name="notifications" options={{ headerShown: true, title: 'Notifications' }} />
+        <Stack.Screen name="lock-settings" options={{ headerShown: true, title: 'App lock' }} />
+        <Stack.Screen name="activity" options={{ headerShown: true, title: 'Activity' }} />
+        <Stack.Screen name="tip" options={{ headerShown: true, title: 'Tip of the day' }} />
+        <Stack.Screen name="together" options={{ headerShown: true, title: 'Together' }} />
+        <Stack.Screen name="challenges" options={{ headerShown: true, title: 'Challenges' }} />
+        <Stack.Screen name="quiz" options={{ headerShown: true, title: 'Quiz' }} />
+        <Stack.Screen name="question-new" options={{ headerShown: true, title: 'New question' }} />
+        <Stack.Screen name="memories" options={{ headerShown: true, title: 'Memories' }} />
+        <Stack.Screen name="memory/[id]" options={{ headerShown: true, title: '' }} />
+        <Stack.Screen name="stories" options={{ headerShown: true, title: 'Bedtime stories' }} />
+        <Stack.Screen name="story/[id]" />
+        <Stack.Screen name="story/record" options={{ headerShown: true, title: 'Record a story' }} />
+      </Stack.Protected>
+      {/* Also opened from first run, so these only need a pairing, not a finished setup. */}
+      <Stack.Protected guard={isAuthenticated && lockOk && paired}>
+        <Stack.Screen name="calendar-pick" options={{ headerShown: true, title: 'Shared calendar' }} />
+        <Stack.Screen name="milestone/edit" options={{ headerShown: true, title: 'Milestone' }} />
+        <Stack.Screen name="place/add" options={{ presentation: 'fullScreenModal' }} />
+      </Stack.Protected>
+    </Stack>
+  );
+}
+
+export default function RootLayout() {
+  const dark = useColorScheme() === 'dark';
+  const p = palette[dark ? 'dark' : 'light'];
+  const base = dark ? DarkTheme : DefaultTheme;
+  return (
+    <ThemeProvider
+      value={{ ...base, colors: { ...base.colors, background: p.bg, card: p.bg, text: p.ink, border: p.line, primary: p.accent } }}
+    >
+      <ThemeVars>
+        <StatusBar style="auto" />
+        <LockGate>
+          <ClerkProvider publishableKey={publishableKey} tokenCache={tokenCache}>
+            <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
+              <Routes />
+            </ConvexProviderWithClerk>
+          </ClerkProvider>
+        </LockGate>
+      </ThemeVars>
+    </ThemeProvider>
+  );
+}

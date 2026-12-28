@@ -1,0 +1,78 @@
+import { api } from '@convex/_generated/api';
+import { useQuery } from 'convex/react';
+import * as Battery from 'expo-battery';
+import * as Location from 'expo-location';
+import * as SecureStore from 'expo-secure-store';
+import { useCallback, useEffect, useState } from 'react';
+import { AppState, Linking, Platform, Pressable, Text, View } from 'react-native';
+
+import { Icon } from '@/components/Icon';
+import { Banner, Button, Group, Label, Row } from '@/components/ui';
+import { ageLabel, freshness } from '@/lib/freshness';
+import { useNow } from '@/lib/now';
+import { status } from '@/lib/theme';
+
+const SLEEP_KEY = 'neverSleeping';
+const android = Platform.OS === 'android';
+
+/** Live checks for background reporting; re-runs when the app returns from system Settings. */
+export function BackgroundHealth() {
+  const data = useQuery(api.locations.pair);
+  const now = useNow();
+  const [loc, setLoc] = useState<boolean | null>(null);
+  const [unrestricted, setUnrestricted] = useState<boolean | null>(null);
+  // ponytail: Android has no API to read "Never sleeping apps", so this one is self-reported. Revisit if a native module appears.
+  const [slept, setSlept] = useState(() => SecureStore.getItem(SLEEP_KEY) === '1');
+
+  const check = useCallback(async () => {
+    setLoc((await Location.getBackgroundPermissionsAsync()).granted);
+    if (android) setUnrestricted(!(await Battery.isBatteryOptimizationEnabledAsync()));
+  }, []);
+  useEffect(() => {
+    const run = () => void check().catch(() => {});
+    const t = setTimeout(run, 0); // async, so the first result lands outside the effect body
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && run());
+    return () => { clearTimeout(t); sub.remove(); };
+  }, [check]);
+
+  const markSlept = (v: boolean) => {
+    setSlept(v);
+    SecureStore.setItemAsync(SLEEP_KEY, v ? '1' : '0').catch(() => {});
+  };
+
+  const last = data?.me?.recordedAt;
+  const age = last ? Math.max(0, now - last) : null;
+  const allOk = loc === true && (!android || (unrestricted === true && slept));
+  const reporting = age !== null && freshness(age) === 'fresh';
+
+  const gaps = useQuery(api.locations.myGaps) ?? [];
+  const tick = <Icon name="check" size={18} color={status.fresh} width={2.6} />;
+  const fix = (label: string) => <Button sm kind="soft" label={label} onPress={() => Linking.openSettings()} />;
+  const ok = allOk && reporting;
+
+  return (
+    <View>
+      <Banner kind={ok ? 'ok' : 'warn'}>
+        {age === null ? 'No update from this phone yet.' : ok ? `Reporting normally. ${ageLabel(age)}.` : `${ageLabel(age)}. ${allOk ? 'Walk around a little and it should refresh.' : 'Fix the items below so it keeps updating.'}`}
+      </Banner>
+      <Label>Checks</Label>
+      <Group>
+        <Row icon={loc ? 'check' : 'warn'} title={Platform.OS === 'ios' ? 'Location: Always' : 'Location: Allow all the time'} sub={loc === false ? 'Without this, updates stop when the app is closed.' : undefined} right={loc ? tick : fix('Fix')} />
+        {android && <Row icon={unrestricted ? 'check' : 'warn'} title="Battery: Unrestricted" sub={unrestricted ? undefined : 'Settings › Apps › TwoGether › Battery'} right={unrestricted ? tick : fix('Fix')} />}
+        {android && <Row icon={slept ? 'check' : 'warn'} title="Never sleeping apps" sub={slept ? 'Marked as added' : 'Battery › Background usage limits › Never sleeping apps › add TwoGether'} right={slept ? tick : <Button sm kind="soft" label="I’ve added it" onPress={() => markSlept(true)} />} />}
+      </Group>
+      {android && slept && (
+        <Pressable accessibilityRole="button" onPress={() => markSlept(false)} className="min-h-11 items-center justify-center"><Text className="text-[13px] text-muted">Not added after all</Text></Pressable>
+      )}
+      <Label>Recent gaps (7 days)</Label>
+      <View className="rounded-[22px] bg-soft p-4">
+        <View accessible accessibilityLabel={`Longest silence per day: ${gaps.map((g) => `${Math.round(g / 60_000)} minutes`).join(', ')}`} className="h-[60px] flex-row items-end gap-[5px]">
+          {gaps.map((g, i) => (
+            <View key={i} className="flex-1 rounded-[5px]" style={{ height: 8 + Math.min(g / 3_600_000, 5) * 9, backgroundColor: g > 3_600_000 ? status.recent : status.fresh }} />
+          ))}
+        </View>
+        <Text className="mt-2 text-[13px] text-muted">Longest silence per day. Amber over 1 h.</Text>
+      </View>
+    </View>
+  );
+}

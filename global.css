@@ -1,0 +1,40 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css";
+@import "nativewind/theme";
+
+/* Runtime-themed tokens (light/dark/naughty) come from <ThemeVars> in src/lib/theme.tsx.
+   Values here are the light defaults. */
+@theme {
+  --color-bg: #FAF6F1;
+  --color-surf: #FFFFFF;
+  --color-ink: #221D24;
+  --color-muted: #7B7078;
+  --color-line: #EBE3DC;
+  --color-soft: #F3ECE5;
+  --color-accent: #E0558F;
+  --color-btn: #221D24;
+  --color-btnt: #FFFFFF;
+  --color-him-t: #E7EBFC;
+  --color-her-t: #FBE4E8;
+  --color-him: #4A63D9;
+  --color-her: #E2546B;
+  --color-fresh: #2FA866;
+  --color-recent: #E3A21A;
+  --color-stale: #A39BA0;
+  --color-alert: #C73B3B;
+}
+
+:root {
+  --color-bg: #FAF6F1;
+  --color-surf: #FFFFFF;
+  --color-ink: #221D24;
+  --color-muted: #7B7078;
+  --color-line: #EBE3DC;
+  --color-soft: #F3ECE5;
+  --color-accent: #E0558F;
+  --color-btn: #221D24;
+  --color-btnt: #FFFFFF;
+  --color-him-t: #E7EBFC;
+  --color-her-t: #FBE4E8;
+}

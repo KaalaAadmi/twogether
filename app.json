@@ -1,0 +1,126 @@
+{
+  "expo": {
+    "name": "TwoGether",
+    "slug": "twogether",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "twogether",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.kaalaaadmi.twogether",
+      "supportsTablet": false,
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "location",
+          "remote-notification"
+        ]
+      },
+      "appleTeamId": "39Z8AC5S4M"
+    },
+    "android": {
+      "package": "com.kaalaaadmi.twogether",
+      "adaptiveIcon": {
+        "backgroundColor": "#FAF6F1",
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "backgroundImage": "./assets/images/android-icon-background.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "googleServicesFile": "./google-services.json",
+      "config": {
+        "googleMaps": {
+          "apiKey": "AIzaSyDk0RKd97w7V1G8sDABwQEZJzW26_7OSKk"
+        }
+      }
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "TwoGether uses the camera for Moments.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "TwoGether lets you pick photos to share in Moments.",
+          "cameraPermission": "TwoGether uses the camera for Moments.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FAF6F1",
+          "dark": {
+            "backgroundColor": "#170E19"
+          },
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 76
+        }
+      ],
+      "expo-secure-store",
+      "expo-sqlite",
+      "expo-notifications",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "TwoGether uses Face ID to keep your private space private."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true,
+          "locationAlwaysAndWhenInUsePermission": "TwoGether shares your location with your partner, even when the app is closed.",
+          "locationWhenInUsePermission": "TwoGether shows where you are to your partner."
+        }
+      ],
+      "@clerk/expo",
+      "expo-web-browser",
+      "expo-maps",
+      "@react-native-community/datetimepicker",
+      [
+        "expo-widgets",
+        {
+          "enablePushNotifications": true,
+          "frequentUpdates": true,
+          "widgets": [
+            {
+              "name": "DistanceWidget",
+              "displayName": "Distance",
+              "description": "How far away your partner is, and how old that is",
+              "ios": {
+                "supportedFamilies": [
+                  "accessoryInline",
+                  "accessoryRectangular",
+                  "accessoryCircular",
+                  "systemSmall"
+                ],
+                "initialLayout": "src/widgets/DistanceWidget.tsx"
+              },
+              "android": null
+            }
+          ]
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "TwoGether uses the microphone to record bedtime stories for the two of you.",
+          "enableBackgroundPlayback": true
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}

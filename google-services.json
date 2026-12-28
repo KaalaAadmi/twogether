@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "191135695536",
+    "project_id": "twogether-5736b",
+    "storage_bucket": "twogether-5736b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:191135695536:android:b782a852e1eb01dc6c3175",
+        "android_client_info": {
+          "package_name": "com.kaalaaadmi.twogether"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAZxnI-5zL1npeeCJ7QnVzu8MhdXHleCNw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
