@@ -40,6 +40,13 @@ async function getFix(cached: boolean) {
 /** Gets a fix and uploads it. true only if the server took it; never throws. Fits iOS's ~30 s background window. */
 export async function sendFreshFix(trigger: Trigger) {
   try {
+    if (presence) {
+      // expo-location's one-shot fix can't run in the background, so an iPhone's goes through the native module.
+      const key = (await getUploadKey()) ?? (await renewKey(null));
+      if (!key) return false;
+      await presence.configure(siteUrl(), key); // an install updating from an older build may not have it there yet
+      return await presence.requestFixAndUpload(trigger);
+    }
     // Leaving the stationary circle needs a new fix: a cached one may be the very point the circle is centred on.
     const fix = await getFix(trigger !== 'geofence' && trigger !== 'foreground');
     return !!fix && (await report([fix], trigger));

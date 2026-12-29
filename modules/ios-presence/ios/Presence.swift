@@ -15,10 +15,12 @@ final class Presence: NSObject, CLLocationManagerDelegate {
 
   private var manager: CLLocationManager? // the three services
   private var fixer: CLLocationManager?   // one-shot fixes only, so its answers can't be mistaken for events
-  private var waiting: [(trigger: String, fallback: CLLocation?, arrivedAt: Double?, departedAt: Double?)] = []
+  private var waiting: [(id: Int, trigger: String, fallback: CLLocation?, arrivedAt: Double?, departedAt: Double?)] = []
   private var timeout: Timer?
   private var uploading = false
   private var again = false
+  private var requests: [(job: Int, recordedAt: Double?, done: (Bool) -> Void)] = [] // JS calls waiting for their upload
+  private var lastJob = 0
   private var generation = 0 // bumped by stop(), so an upload still in flight writes nothing afterwards
   private var background = UIBackgroundTaskIdentifier.invalid
 
@@ -38,9 +40,18 @@ final class Presence: NSObject, CLLocationManagerDelegate {
   }
 
   func startNormal() {
+    // No key = signed out: a late call must not start collecting points that would upload after the next sign-in.
+    guard Keychain.load() != nil else { return }
     UserDefaults.standard.set(true, forKey: enabledKey)
     monitor()
     flush()
+  }
+
+  /// A new fix for the app (opened, background check-in, "Update"). `done` gets true only if the server took it.
+  func requestFixAndUpload(_ trigger: String, done: @escaping (Bool) -> Void) {
+    guard Keychain.load() != nil else { return done(false) }
+    let id = handle(trigger, nil)
+    requests.append((id, nil, done))
   }
 
   /// Sign-out or unpair: stop everything and forget the key, the queue and the log.
@@ -51,8 +62,11 @@ final class Presence: NSObject, CLLocationManagerDelegate {
     manager?.stopMonitoringSignificantLocationChanges()
     manager?.stopMonitoringVisits()
     for region in manager?.monitoredRegions ?? [] where region.identifier == Self.regionId { manager?.stopMonitoring(for: region) }
+    UserDefaults.standard.removeObject(forKey: "presence.lastUpload")
     timeout?.invalidate()
+    timeout = nil
     waiting = []
+    answer { _ in true }
     uploading = false
     again = false
     Keychain.delete()
@@ -124,12 +138,15 @@ final class Presence: NSObject, CLLocationManagerDelegate {
     if region?.identifier == Self.regionId { note("error", status: "circle: \(error.localizedDescription)") }
   }
 
-  private func handle(_ trigger: String, _ location: CLLocation?, arrivedAt: Double? = nil, departedAt: Double? = nil) {
+  @discardableResult
+  private func handle(_ trigger: String, _ location: CLLocation?, arrivedAt: Double? = nil, departedAt: Double? = nil) -> Int {
     hold()
     let good = location.map { $0.horizontalAccuracy >= 0 && $0.horizontalAccuracy <= Self.goodAccuracy && -$0.timestamp.timeIntervalSinceNow < 120 } ?? false
-    waiting.append((trigger, location, arrivedAt, departedAt))
-    if good { return finishFix(location) } // also good enough for anything still waiting
-    guard timeout == nil else { return } // a fix is already on its way; this event shares it
+    lastJob += 1
+    let id = lastJob
+    waiting.append((id, trigger, location, arrivedAt, departedAt))
+    if good { finishFix(location); return id } // also good enough for anything still waiting
+    guard timeout == nil else { return id } // a fix is already on its way; this event shares it
     if fixer == nil {
       let m = CLLocationManager()
       m.delegate = self
@@ -138,7 +155,8 @@ final class Presence: NSObject, CLLocationManagerDelegate {
       fixer = m
     }
     timeout = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { [weak self] _ in self?.finishFix(nil) }
-    fixer?.requestLocation()
+    DispatchQueue.main.async { [weak self] in self?.fixer?.requestLocation() } // after the caller has noted the job
+    return id
   }
 
   /// Queues every waiting event with the best position we have, then uploads.
@@ -153,6 +171,7 @@ final class Presence: NSObject, CLLocationManagerDelegate {
       let last = manager?.location.flatMap { -$0.timestamp.timeIntervalSinceNow < 120 ? $0 : nil }
       guard let location = fix ?? job.fallback ?? last, location.horizontalAccuracy >= 0 else {
         note(job.trigger, status: "no position")
+        answer { $0.job == job.id }
         continue
       }
       UIDevice.current.isBatteryMonitoringEnabled = true
@@ -164,6 +183,7 @@ final class Presence: NSObject, CLLocationManagerDelegate {
         charging: state == .unknown ? nil : state != .unplugged,
         trigger: job.trigger, arrivedAt: job.arrivedAt, departedAt: job.departedAt)
       Files.write("queue.json", Rules.capped(queue() + [point])) // on disk before the network, in case iOS suspends us
+      for i in requests.indices where requests[i].job == job.id { requests[i].recordedAt = point.recordedAt }
       note(job.trigger, at: point.recordedAt, accuracy: point.accuracyM, status: "queued")
       if -location.timestamp.timeIntervalSinceNow < 15 * 60 { newest = location }
     }
@@ -180,7 +200,10 @@ final class Presence: NSObject, CLLocationManagerDelegate {
     let points = queue()
     guard !points.isEmpty, let config = Keychain.load(), let site = config["siteUrl"], let key = config["uploadKey"],
           let url = URL(string: "\(site)/location"), let body = try? JSONEncoder().encode(["points": points])
-    else { return release() } // nothing to send, or no key yet (or locked): the points stay queued
+    else { // nothing to send, or no key yet (or locked): the points stay queued
+      answer { $0.recordedAt != nil }
+      return release()
+    }
     hold()
     uploading = true
     var request = URLRequest(url: url, timeoutInterval: 8)
@@ -201,6 +224,7 @@ final class Presence: NSObject, CLLocationManagerDelegate {
     let ok = status.map { (200..<300).contains($0) } ?? false
     let outcome = ok ? "sent" : status.map { "error \($0)" } ?? "offline"
     mark(sent, outcome)
+    answer(ok) { r in sent.contains { $0.recordedAt == r.recordedAt } }
     let at = (Date().timeIntervalSince1970 * 1000).rounded()
     var last: [String: Any] = ["at": at, "trigger": sent.last?.trigger ?? "", "ok": ok]
     if let status { last["status"] = status }
@@ -212,11 +236,18 @@ final class Presence: NSObject, CLLocationManagerDelegate {
     if more { flush() } else { release() }
   }
 
+  private func answer(_ ok: Bool = false, where match: ((job: Int, recordedAt: Double?, done: (Bool) -> Void)) -> Bool) {
+    let ready = requests.filter(match)
+    requests.removeAll(where: match)
+    ready.forEach { $0.done(ok) }
+  }
+
   private func hold() {
     guard background == .invalid else { return }
     background = UIApplication.shared.beginBackgroundTask(withName: "presence") { [weak self] in
       // Out of time: put anything still waiting on disk, then let go.
       self?.finishFix(nil)
+      self?.answer { _ in true }
       self?.release(force: true)
     }
   }

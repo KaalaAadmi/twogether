@@ -27,6 +27,10 @@ public class PresenceModule: Module {
       Presence.shared.configure(siteUrl: siteUrl, uploadKey: uploadKey)
     }.runOnQueue(.main)
 
+    AsyncFunction("requestFixAndUpload") { (trigger: String, promise: Promise) in
+      Presence.shared.requestFixAndUpload(trigger) { promise.resolve($0) }
+    }.runOnQueue(.main)
+
     AsyncFunction("startNormal") { Presence.shared.startNormal() }.runOnQueue(.main)
     AsyncFunction("stop") { Presence.shared.stop() }.runOnQueue(.main)
     AsyncFunction("holdStill") { (lat: Double, lng: Double, accuracyM: Double) in

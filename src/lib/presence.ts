@@ -15,6 +15,7 @@ export type PresenceStatus = {
 
 declare class Presence extends NativeModule<{ onUpload: (upload: NativeUpload) => void }> {
   configure(siteUrl: string, uploadKey: string): Promise<void>;
+  requestFixAndUpload(trigger: string): Promise<boolean>;
   startNormal(): Promise<void>;
   stop(): Promise<void>;
   holdStill(lat: number, lng: number, accuracyM: number): Promise<void>;
