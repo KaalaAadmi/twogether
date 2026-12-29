@@ -131,7 +131,8 @@
           "microphonePermission": "TwoGether uses the microphone to record bedtime stories for the two of you.",
           "enableBackgroundPlayback": true
         }
-      ]
+      ],
+      "expo-background-task"
     ],
     "experiments": {
       "typedRoutes": true,

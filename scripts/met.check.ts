@@ -40,4 +40,10 @@ assert.deepEqual([...metCounts([{ startAt: at(12), endAt: at(12, 25) }])], [['20
 assert.deepEqual([...metCounts([{ startAt: at(22, 40), endAt: at(23, 20) }])].sort(), [['2025-06-10', 1], ['2025-06-11', 1]]);
 // 22:45-23:25 UTC: only 15 min on the 10th, 25 on the 11th
 assert.deepEqual([...metCounts([{ startAt: at(22, 45), endAt: at(23, 25) }])], [['2025-06-11', 1]]);
+
+// The 15 min cadence: a 16 min old Android point and a sparse iOS one are both current, so a visit survives quiet spells.
+assert.ok(isTogether(fix(53.3498, -6.2603, 16 * min), fix(53.3499, -6.2603, 100 * min), [], [], now), 'heartbeat + quiet iPhone');
+assert.ok(isTogether(fix(53.3498, -6.2603, 15 * min), fix(53.3499, -6.2603, 179 * min), [], [], now), 'just inside the cap');
+assert.ok(!isTogether(fix(53.3498, -6.2603, 15 * min), fix(53.3499, -6.2603, 181 * min), [], [], now), 'iPhone silent past the cap');
+assert.ok(!isTogether(fix(53.36, -6.2603), fix(53.3499, -6.2603, 100 * min), [], [], now), 'one moved away: the newer point ends it');
 console.log('met ok');

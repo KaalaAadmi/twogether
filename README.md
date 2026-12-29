@@ -40,12 +40,26 @@ Cloudflare R2 bucket, Apple developer account / FCM for pushes. Google Calendar 
 
     npx tsc --noEmit && npx expo lint
 
-    node src/lib/freshness.check.ts && node scripts/rules.check.ts && node scripts/met.check.ts
+    for f in scripts/*.check.ts src/lib/*.check.ts; do node $f; done
 
 ## Location (built, untested on device)
 First run after pairing: `src/app/setup.tsx` asks for the partner nickname, then notifications -> location -> Always, registers this phone (`convex/devices.ts`) and starts `src/tasks/location.ts`.
-The background task POSTs batches to `<convex site>/location` (`convex/http.ts`) with a per-device upload key (only its SHA-256 is stored). Home shows her live distance, battery and age.
-Raw points are pruned after 48 h by `convex/crons.ts`.
+The background task POSTs batches to `<convex site>/location` (`convex/http.ts`) with a per-device upload key (only its SHA-256 is stored; readable on a locked phone after first unlock). Raw points are pruned after 48 h by `convex/crons.ts`.
+
+Low power by design:
+
+| | Samsung (Android) | iPhone |
+|---|---|---|
+| Heartbeat | every 15 min (foreground service, Balanced) | `expo-background-task`, 15 min minimum; iOS decides when it really runs |
+| Moved | leaving the ~200 m stationary circle | the same circle, significant-location changes, and updates every 200 m while iOS has them running (they pause when still) |
+| "Update" from partner | high-priority data push | silent background push (no notification, no tap) |
+| Live sharing | every 5 to 10 s | every 5 to 10 s |
+
+- **One geofence task** (`src/tasks/regions.ts`) holds the saved places and the stationary circle: on iOS, re-registering any geofence task clears the regions of all of them.
+- **Bump `CONFIG_VERSION`** in `src/tasks/location.ts` whenever the tracking options change, so installed phones pick them up.
+- **Update** (`convex/refresh.ts`): 30 s gap, 20 an hour. The asker sees "Asking…", "Updated just now", or after 60 s "No answer". The partner can opt in (Settings → Notifications → Ask me to share, off by default) to get a tappable notification after 45 s of silence.
+- **Apple throttles silent pushes.** Its guidance is no more than two or three an hour, and it never delivers them to a force-quit app. Expect some iPhone "Update" taps to go unanswered, especially in Low Power Mode.
+- Freshness: green under 20 min, amber under 1 h, grey older.
 
 ## Daily use (built, untested on device)
 - **Upload retry queue:** failed batches wait in `expo-sqlite/kv-store` (newest 200) and go out with the next fix.
@@ -55,7 +69,7 @@ Raw points are pruned after 48 h by `convex/crons.ts`.
 - **Next event card:** reads the `calendarEvents` cache; empty until a shared calendar is chosen.
 
 ## Map tab (built, untested on device)
-`src/app/(tabs)/map.tsx` uses `expo-maps` (Apple Maps / Google Maps). Partner pin coloured by freshness, your saved places as circles, age + distance card, offline warning when grey. **Update** button: asks her phone for a fresh fix (`convex/refresh.ts`, limited to once per 30 s). Android gets a silent data push handled by `src/tasks/refresh.ts` (works with the app closed); iOS gets a visible "would like to see where you are" notification and sends the fix when you tap it. Needs the push credentials below to work. Not yet: Share live.
+`src/app/(tabs)/map.tsx` uses `expo-maps` (Apple Maps / Google Maps). Partner pin coloured by freshness, your saved places as circles, age + distance card, offline warning when grey. **Update** button: asks the other phone for a fresh fix without them touching it (see Location above; `src/tasks/refresh.ts`). Needs the push credentials below to work.
 Android needs a Maps SDK for Android key in `app.json` -> `android.config.googleMaps.apiKey`.
 
 ## Lists (built, untested on device)
@@ -133,6 +147,20 @@ photo/doodle home widgets. The places map picker is built (`src/app/place/add.ts
 3. Both: set nickname, tap Allow, choose Always. Home should show the other phone's distance within a few minutes of moving 100 m.
 4. Stand at home, Settings -> Places -> tick "This is my home" -> Save. Walk out and back; the other phone should get a push.
 
+
+## Test the low-power location (two real phones)
+Rebuild both dev clients first (new native module `expo-background-task`).
+
+1. iPhone locked in a pocket, Samsung taps **Update** → a fresh iPhone fix within about 30 s, and no notification on the iPhone.
+2. The reverse, with the Samsung's screen off for 10+ minutes (Doze).
+3. Walk 300 m with the app closed (swiped away on Android; only in the background on iPhone) → a new fix without opening the app.
+4. Leave both phones still for 2 hours. Android should check in every 15 min; the iPhone as often as iOS allows. Write down the times (Settings → Battery & background shows the gaps).
+5. After 24 h, note TwoGether's share in Settings → Battery on each phone.
+
+If step 5 is still high on the iPhone after two days, the next step is a small Swift module using only significant-change and visit monitoring (spec Part 1, item 12).
+
+## Later: iOS Location Push Service Extension
+Apple's own way to fetch a location by push with no interaction, even when the app isn't running. It needs the `com.apple.developer.location.push` entitlement, which only Apple can grant, so the extension target is **not** added (signing would fail). When it arrives: the app registers with `CLLocationManager.startMonitoringLocationPushes` and sends that separate token to Convex; `convex/push.ts refreshPing` then sends iOS an APNs request with `apns-push-type: location` and topic `com.kaalaaadmi.twogether.location-query` directly to that token (as `convex/apns.ts` does for Live Activities), not through Expo Push.
 
 ## Your to-do list (what only you can do, in order)
 

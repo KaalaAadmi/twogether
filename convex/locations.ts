@@ -18,7 +18,7 @@ export const pair = query({
     const other = theirs && (await ctx.db.query('devices').withIndex('by_user', (q) => q.eq('userId', theirs.userId)).first());
     return {
       platform: other?.platform ?? null,
-      partner: theirs && { lat: theirs.lat, lng: theirs.lng, battery: theirs.battery, charging: theirs.charging, recordedAt: theirs.recordedAt, placeName: at?.name ?? null, mood: theirs.mood ?? null },
+      partner: theirs && { lat: theirs.lat, lng: theirs.lng, battery: theirs.battery, charging: theirs.charging, recordedAt: theirs.recordedAt, placeName: at?.name ?? null, mood: theirs.mood ?? null, stillSince: theirs.stillSince ?? null },
       me: mine && { lat: mine.lat, lng: mine.lng, recordedAt: mine.recordedAt },
       distanceM: mine && theirs ? haversineM(mine, theirs) : null,
       nickname: member.partnerNickname ?? null,
@@ -26,7 +26,7 @@ export const pair = query({
   },
 });
 
-// Partner detail: the last three updates, when she got to the place she is at, and today's arrivals and departures (names only).
+// Partner detail: the last three updates, and today's arrivals and departures (names only).
 export const partnerDetail = query({
   args: {},
   handler: async (ctx) => {
@@ -44,7 +44,6 @@ export const partnerDetail = query({
     return {
       recent: pts.map((p) => p.recordedAt),
       today: list.filter((e) => dublinDate(e.at) === today).reverse(),
-      lastEnter: list.find((e) => e.kind === 'enter') ?? null,
     };
   },
 });

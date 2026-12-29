@@ -3,10 +3,11 @@ import { useMutation, useQuery } from 'convex/react';
 import { router, Stack } from 'expo-router';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
+import { useAskUpdate } from '@/components/AskUpdate';
 import { Icon } from '@/components/Icon';
 import { useToast } from '@/components/Toast';
-import { Avatar, Button, Card, Fresh, Group, Label, Row } from '@/components/ui';
-import { ageLabel, distanceLabel, freshness } from '@/lib/freshness';
+import { Avatar, Banner, Button, Card, Fresh, Group, Label, Row } from '@/components/ui';
+import { ageLabel, clockSince, distanceLabel, freshness } from '@/lib/freshness';
 import { useNow } from '@/lib/now';
 import { people } from '@/lib/theme';
 
@@ -18,13 +19,13 @@ export default function Partner() {
   const pair = useQuery(api.locations.pair);
   const detail = useQuery(api.locations.partnerDetail);
   const now = useNow();
-  const request = useMutation(api.refresh.request);
   const nudge = useMutation(api.nudges.send);
   const [toast, toastNode] = useToast(2600);
   const name = pair?.nickname ?? 'Partner';
   const p = pair?.partner;
   const age = p ? Math.max(0, now - p.recordedAt) : 0;
   const f = freshness(age);
+  const { ask, line, asking } = useAskUpdate(p?.recordedAt);
 
   return (
     <View className="flex-1 bg-bg">
@@ -50,7 +51,7 @@ export default function Partner() {
             </View>
             <View className="mt-4">
               <Group>
-                <Row icon="pin" title={p.placeName ?? 'Not at a saved place'} sub={detail?.lastEnter && p.placeName ? `Since ${hm(detail.lastEnter.at)}` : undefined} />
+                <Row icon="pin" title={p.placeName ?? 'Not at a saved place'} sub={p.stillSince && now - p.stillSince >= 10 * 60_000 ? `Here since ${clockSince(p.stillSince, now)}` : undefined} />
                 <Row icon="batt" title="Battery" sub={p.charging ? 'Charging' : 'Not charging'} right={p.battery !== undefined ? <Text className="text-sm text-muted">{p.battery}%</Text> : undefined} />
                 {!!p.mood && <Row icon="smile" title="Mood" sub="They set this" right={<Text className="text-sm text-muted">{p.mood}</Text>} />}
                 <Row icon="clock" title="Last 3 updates" sub={detail?.recent.length ? detail.recent.map((t) => mins(now - t)).join(' · ') : 'None yet'} />
@@ -67,10 +68,11 @@ export default function Partner() {
             </View>
           </>
         )}
+        {line && <View className="mt-4"><Banner kind="info">{line}</Banner></View>}
         <View className="mt-6 flex-row gap-2">
           <View className="flex-1">
-            <Button kind="soft" label="Update" disabled={!p} icon={<Icon name="refresh" size={18} color="ink" />}
-              onPress={() => request().then((r) => toast(r.sent ? `Asked ${name}’s phone for a fresh location` : 'Just asked. Try again in a moment'), () => toast('Couldn’t reach the server'))} />
+            <Button kind="soft" label="Update" disabled={!p || asking} icon={<Icon name="refresh" size={18} color="ink" />}
+              onPress={() => ask().then((m) => m && toast(m))} />
           </View>
           <View className="flex-1">
             <Button kind="rose" label="Nudge" icon={<Icon name="heart" size={18} color="#fff" />}

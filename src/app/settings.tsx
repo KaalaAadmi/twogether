@@ -8,6 +8,7 @@ import { DevPanel } from '@/components/DevPanel';
 import { Avatar, Card, Chev, Group, Label, Row } from '@/components/ui';
 import { clearWidget } from '@/lib/widget';
 import { useSetup } from '@/lib/setup';
+import { stopSharing } from '@/lib/teardown';
 import { useLock } from '@/lib/lock';
 import { useAppearance, type AppearanceMode } from '@/lib/theme';
 
@@ -27,7 +28,7 @@ export default function Settings() {
   const confirmSignOut = () =>
     Alert.alert('Sign out?', 'Your data stays safe. Sign in again to get back to it.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign out', style: 'destructive', onPress: () => signOut().then(resetSetup).then(clearWidget).catch(() => Alert.alert("Couldn't sign out", 'Check your connection and try again.')) },
+      { text: 'Sign out', style: 'destructive', onPress: () => signOut().then(resetSetup).then(stopSharing).then(clearWidget).catch(() => Alert.alert("Couldn't sign out", 'Check your connection and try again.')) },
     ]);
   const nick = me?.member?.partnerNickname ?? me?.partner?.name ?? 'Not set';
   return (

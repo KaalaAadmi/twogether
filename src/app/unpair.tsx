@@ -1,6 +1,7 @@
 import { api } from '@convex/_generated/api';
 import { useMutation } from 'convex/react';
 
+import { stopSharing } from '@/lib/teardown';
 import { clearWidget } from '@/lib/widget';
 import { useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View } from 'react-native';
@@ -17,7 +18,7 @@ export default function Unpair() {
   const ok = typed.trim().toUpperCase() === 'UNPAIR';
   const go = async () => {
     setBusy(true);
-    try { await unpair(); await clearWidget(); } catch (e) { setBusy(false); Alert.alert("Couldn't unpair", msg(e)); }
+    try { await unpair(); await stopSharing(); await clearWidget(); } catch (e) { setBusy(false); Alert.alert("Couldn't unpair", msg(e)); }
   };
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1 bg-bg">

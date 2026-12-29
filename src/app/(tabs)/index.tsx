@@ -10,10 +10,11 @@ import { useMutation, useQuery } from 'convex/react';
 import { addDays } from '@convex/rules';
 
 import { Avatar, Banner, Button, Cap, Card, Fresh, Logo, MiniMap } from '@/components/ui';
+import { useAskUpdate } from '@/components/AskUpdate';
 import { VisitPrompt } from '@/components/VisitPrompt';
 import { useToast } from '@/components/Toast';
 import { colorHex } from '@/lib/calendar';
-import { ageLabel, distanceLabel, freshness } from '@/lib/freshness';
+import { ageLabel, distanceLabel, freshness, stayLabel } from '@/lib/freshness';
 import { HEAT } from '@/lib/heat';
 import { enterNaughty } from '@/lib/lock';
 import { useNow } from '@/lib/now';
@@ -50,6 +51,7 @@ function PartnerCard({ name }: { name: string }) {
   }
   const ageMs = Math.max(0, now - p.recordedAt);
   const f = freshness(ageMs);
+  const stay = stayLabel(p.placeName, p.stillSince, now);
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${name}, ${ageLabel(ageMs)}. Open details`} onPress={() => router.push('/partner')} className="rounded-[28px] border border-line bg-surf p-5 active:opacity-90">
       <View className="flex-row items-center justify-between">
@@ -79,10 +81,10 @@ function PartnerCard({ name }: { name: string }) {
           </View>
         )}
       </View>
-      {p.placeName && (
+      {!!stay && (
         <View className="mt-2 flex-row items-center gap-2">
           <Icon name="pin" size={16} color="muted" />
-          <Text className="text-[13px] text-muted">At {p.placeName}</Text>
+          <Text className="text-[13px] text-muted">{stay}</Text>
         </View>
       )}
       {f !== 'stale' && <View className="mt-4"><MiniMap her={p} me={data.me} /></View>}
@@ -90,17 +92,19 @@ function PartnerCard({ name }: { name: string }) {
   );
 }
 
-function StaleHelp({ name }: { name: string }) {
-  const request = useMutation(api.refresh.request);
+function StaleHelp({ name, lastAt }: { name: string; lastAt: number }) {
+  const { ask, line, asking } = useAskUpdate(lastAt);
   const [toast, toastNode] = useToast(2600);
   return (
     <>
-      <Banner kind="warn">{name} may be offline. Their phone hasn’t reported for a while.</Banner>
+      <Banner kind="warn">{name}’s phone hasn’t checked in for a while.</Banner>
+      {line && <Banner kind="info">{line}</Banner>}
       <Button
         kind="sec"
         label="Ask for a fresh location"
         icon={<Icon name="refresh" size={18} color="ink" />}
-        onPress={() => request().then((r) => toast(r.sent ? `Asked ${name}’s phone for a fresh location` : 'Just asked. Try again in a moment'), () => toast('Couldn’t reach the server'))}
+        disabled={asking}
+        onPress={() => ask().then((m) => m && toast(m))}
       />
       {toastNode}
     </>
@@ -284,7 +288,7 @@ export default function Home() {
       </View>
       <VisitPrompt />
       <PartnerCard name={name} />
-      {stale && <StaleHelp name={name} />}
+      {stale && <StaleHelp name={name} lastAt={pair.partner!.recordedAt} />}
       <NudgeButton name={name} />
       <MetCard />
       <EventCard />

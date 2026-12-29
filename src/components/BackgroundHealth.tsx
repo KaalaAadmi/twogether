@@ -1,5 +1,6 @@
 import { api } from '@convex/_generated/api';
 import { useQuery } from 'convex/react';
+import * as BackgroundTask from 'expo-background-task';
 import * as Battery from 'expo-battery';
 import * as Location from 'expo-location';
 import * as SecureStore from 'expo-secure-store';
@@ -21,12 +22,15 @@ export function BackgroundHealth() {
   const now = useNow();
   const [loc, setLoc] = useState<boolean | null>(null);
   const [unrestricted, setUnrestricted] = useState<boolean | null>(null);
+  const [refreshOff, setRefreshOff] = useState<boolean | null>(null); // iOS Background App Refresh
+  const live = !!useQuery(api.live.status)?.mine;
   // ponytail: Android has no API to read "Never sleeping apps", so this one is self-reported. Revisit if a native module appears.
   const [slept, setSlept] = useState(() => SecureStore.getItem(SLEEP_KEY) === '1');
 
   const check = useCallback(async () => {
     setLoc((await Location.getBackgroundPermissionsAsync()).granted);
     if (android) setUnrestricted(!(await Battery.isBatteryOptimizationEnabledAsync()));
+    else setRefreshOff((await BackgroundTask.getStatusAsync()) === BackgroundTask.BackgroundTaskStatus.Restricted);
   }, []);
   useEffect(() => {
     const run = () => void check().catch(() => {});
@@ -42,8 +46,9 @@ export function BackgroundHealth() {
 
   const last = data?.me?.recordedAt;
   const age = last ? Math.max(0, now - last) : null;
-  const allOk = loc === true && (!android || (unrestricted === true && slept));
-  const reporting = age !== null && freshness(age) === 'fresh';
+  const allOk = loc === true && (android ? unrestricted === true && slept : refreshOff === false);
+  // An iPhone sitting still may honestly be quiet for longer than a heartbeat, so only "grey" counts against it.
+  const reporting = age !== null && (android ? freshness(age) === 'fresh' : freshness(age) !== 'stale');
 
   const gaps = useQuery(api.locations.myGaps) ?? [];
   const tick = <Icon name="check" size={18} color={status.fresh} width={2.6} />;
@@ -55,9 +60,19 @@ export function BackgroundHealth() {
       <Banner kind={ok ? 'ok' : 'warn'}>
         {age === null ? 'No update from this phone yet.' : ok ? `Reporting normally. ${ageLabel(age)}.` : `${ageLabel(age)}. ${allOk ? 'Walk around a little and it should refresh.' : 'Fix the items below so it keeps updating.'}`}
       </Banner>
+      <Label>How this phone shares</Label>
+      <View className="gap-2 rounded-[22px] bg-soft p-4">
+        <Text className="text-[13px] text-ink">
+          {live ? 'Live sharing: a fix every few seconds until it ends.'
+            : android ? 'A fix about every 15 minutes, and when you leave the spot you’re in.'
+              : 'A fix when you move about 200 m. While you’re still, iOS decides when to check: it may be much less often than every 15 minutes.'}
+        </Text>
+        <Text className="text-[13px] text-muted">“Update” from your partner works with the app closed, but not if you force-quit it{android ? '.' : ' (swipe it away).'}</Text>
+      </View>
       <Label>Checks</Label>
       <Group>
         <Row icon={loc ? 'check' : 'warn'} title={Platform.OS === 'ios' ? 'Location: Always' : 'Location: Allow all the time'} sub={loc === false ? 'Without this, updates stop when the app is closed.' : undefined} right={loc ? tick : fix('Fix')} />
+        {!android && <Row icon={refreshOff === false ? 'check' : 'warn'} title="Background App Refresh" sub={refreshOff ? 'Off or restricted (check Settings and Low Power Mode).' : undefined} right={refreshOff === false ? tick : fix('Fix')} />}
         {android && <Row icon={unrestricted ? 'check' : 'warn'} title="Battery: Unrestricted" sub={unrestricted ? undefined : 'Settings › Apps › TwoGether › Battery'} right={unrestricted ? tick : fix('Fix')} />}
         {android && <Row icon={slept ? 'check' : 'warn'} title="Never sleeping apps" sub={slept ? 'Marked as added' : 'Battery › Background usage limits › Never sleeping apps › add TwoGether'} right={slept ? tick : <Button sm kind="soft" label="I’ve added it" onPress={() => markSlept(true)} />} />}
       </Group>

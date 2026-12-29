@@ -16,9 +16,11 @@ import { replayOutbox } from '@/lib/outbox';
 import { registerPush } from '@/lib/push';
 import { useLiveAccuracy, useLiveActivity } from '@/lib/live';
 import { toGlance, useWidgetSync } from '@/lib/widget';
-import { syncGeofences } from '@/tasks/geofence';
+import { stopSharing } from '@/lib/teardown';
+import { startHeartbeat } from '@/tasks/heartbeat';
 import { startTracking } from '@/tasks/location';
-import { useRefreshOnTap } from '@/tasks/refresh';
+import { useShareOnTap } from '@/tasks/refresh';
+import { syncGeofences } from '@/tasks/regions';
 import { palette, people, ThemeVars } from '@/lib/theme';
 
 const convex = new ConvexReactClient(process.env.EXPO_PUBLIC_CONVEX_URL!);
@@ -36,7 +38,7 @@ function Routes() {
   const ready = !!me?.member && setupDone && lockOk;
   const setToken = useMutation(api.push.setToken);
   const places = useQuery(api.places.mine, ready ? {} : 'skip');
-  useRefreshOnTap();
+  useShareOnTap();
   const pair = useQuery(api.locations.pair, ready ? {} : 'skip');
   useWidgetSync(pair?.partner && pair.distanceM != null ? toGlance({ name: pair.nickname ?? me?.partner?.name ?? 'Your partner', distanceM: pair.distanceM, at: pair.partner.recordedAt, place: pair.partner.placeName }) : null);
   const live = useQuery(api.live.status, ready ? {} : 'skip');
@@ -48,9 +50,16 @@ function Routes() {
   useEffect(() => {
     if (!ready) return;
     startTracking().catch(() => {});
+    startHeartbeat().catch(() => {});
     registerPush(setToken).catch(() => {});
     replayOutbox(convex).catch(() => {});
   }, [ready, setToken]);
+
+  // The partner may have unpaired from their phone: stop reporting from this one too.
+  const unpaired = !!me && !me.member;
+  useEffect(() => {
+    if (unpaired) stopSharing();
+  }, [unpaired]);
 
   // Keeps the watched regions equal to my saved places.
   useEffect(() => {

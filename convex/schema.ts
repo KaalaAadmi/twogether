@@ -31,7 +31,7 @@ export default defineSchema({
     lockGraceSeconds: v.number(),                  // 0, 30, 60
     notificationPrefs: v.record(v.string(), v.boolean()),
     shareNicknameWithPartner: v.boolean(),
-    lastRefreshAt: v.optional(v.number()),        // when this user last asked the partner's phone for a fresh fix
+    lastRefreshAt: v.optional(v.number()),        // unused since refreshRequests; kept so existing rows still validate
   }).index("by_user", ["userId"]).index("by_couple", ["coupleId"]),
 
   invites: defineTable({
@@ -48,6 +48,7 @@ export default defineSchema({
     liveActivityPushToken: v.optional(v.string()), // iOS only: the running activity's update token
     liveStartToken: v.optional(v.string()),        // iOS only: lets the server start the Live Activity while the app is closed
     uploadKeyHash: v.string(), lastSeenAt: v.number(),
+    lastPing: v.optional(v.object({ distanceM: v.number(), at: v.number(), place: v.union(v.string(), v.null()) })), // last distance push sent to this phone
   }).index("by_user", ["userId"]).index("by_upload_key", ["uploadKeyHash"]),
 
   // ---------- location and presence ----------
@@ -62,12 +63,19 @@ export default defineSchema({
     battery: v.optional(v.number()), charging: v.optional(v.boolean()),
     placeId: v.optional(v.id("places")), areaName: v.optional(v.string()),
     mood: v.optional(v.string()), recordedAt: v.number(), receivedAt: v.number(),
+    stillSince: v.optional(v.number()), stillLat: v.optional(v.number()), stillLng: v.optional(v.number()), // where they have been staying, and since when
   }).index("by_user", ["userId"]).index("by_couple", ["coupleId"]),
 
   locationPoints: defineTable({                    // deleted after 48 h by a cron
     userId: v.id("users"), lat: v.number(), lng: v.number(),
     accuracyM: v.number(), recordedAt: v.number(),
   }).index("by_user_time", ["userId", "recordedAt"]),
+
+  // "Update" taps: rate limit (rows over an hour old are deleted on the next tap) and whether the other phone answered.
+  refreshRequests: defineTable({
+    coupleId: v.id("couples"), fromId: v.id("users"), toId: v.id("users"),
+    requestedAt: v.number(), answeredAt: v.optional(v.number()),
+  }).index("by_from_time", ["fromId", "requestedAt"]).index("by_to_answered", ["toId", "answeredAt"]),
 
   // Longest silence between two reports, per phone per Dublin day. Locations are pruned after 48 h, so this keeps the 7-day health chart.
   reportGaps: defineTable({ userId: v.id("users"), date: v.string(), maxGapMs: v.number() }).index("by_user_date", ["userId", "date"]),

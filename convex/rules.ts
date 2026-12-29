@@ -36,7 +36,9 @@ export async function sha256Hex(s: string): Promise<string> {
 }
 
 // ---------- location uploads (untrusted input from the background task) ----------
-export type Point = { lat: number; lng: number; accuracyM: number; recordedAt: number; battery?: number; charging?: boolean };
+export const TRIGGERS = ['heartbeat', 'move', 'refresh', 'live', 'geofence'] as const;
+export type Trigger = (typeof TRIGGERS)[number];
+export type Point = { lat: number; lng: number; accuracyM: number; recordedAt: number; battery?: number; charging?: boolean; trigger?: Trigger };
 const MAX_POINTS = 200;
 const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 
@@ -52,6 +54,7 @@ export function parsePoints(body: unknown, now: number): Point[] | null {
     const pt: Point = { lat: p.lat, lng: p.lng, accuracyM: p.accuracyM, recordedAt: p.recordedAt };
     if (num(p.battery) && p.battery >= 0 && p.battery <= 100) pt.battery = Math.round(p.battery);
     if (typeof p.charging === 'boolean') pt.charging = p.charging;
+    if (TRIGGERS.includes(p.trigger as Trigger)) pt.trigger = p.trigger as Trigger;
     out.push(pt);
   }
   return out;
@@ -64,6 +67,41 @@ export function haversineM(a: { lat: number; lng: number }, b: { lat: number; ln
   const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
 }
+
+// ---------- staying put ----------
+export const STILL_M = 100;
+export type Still = { lat: number; lng: number; since: number };
+/**
+ * Where the phone has been staying and since when. Each point is compared with the ANCHOR (where the stay began), not the previous
+ * point, so a slow walk in small steps still moves on. `points` must be in time order.
+ */
+export function stillAfter(prev: Still | undefined, points: { lat: number; lng: number; recordedAt: number }[]): Still | undefined {
+  let s = prev;
+  for (const p of points) if (!s || haversineM(s, p) > STILL_M) s = { lat: p.lat, lng: p.lng, since: p.recordedAt };
+  return s;
+}
+
+// ---------- distance notification ----------
+export const PING_M = 100;
+export const PING_MS = 15 * 60_000;
+export type Ping = { distanceM: number; at: number; place: string | null };
+/** Wake her phone only when there is something new to show: 100 m of change, 15 min of silence, or a different place name. */
+export const shouldPing = (last: Ping | undefined, next: Ping) =>
+  !last || Math.abs(next.distanceM - last.distanceM) >= PING_M || next.at - last.at >= PING_MS || next.place !== last.place;
+
+// ---------- "Update" requests ----------
+export const REFRESH_GAP_MS = 30_000;
+export const REFRESH_PER_HOUR = 20;
+/** `sentAt` = when this person's earlier requests were made. The cap keeps Apple from throttling our silent pushes. */
+export const refreshAllowed = (sentAt: number[], now: number): 'ok' | 'gap' | 'cap' =>
+  sentAt.some((t) => now - t < REFRESH_GAP_MS) ? 'gap' : sentAt.filter((t) => now - t < HOUR_MS).length >= REFRESH_PER_HOUR ? 'cap' : 'ok';
+
+// ---------- arrive / leave ----------
+/**
+ * The OS reports every region's current state each time regions are registered, not only real crossings.
+ * Only a change from a known state is news.
+ */
+export const isCrossing = (before: string | null | undefined, now: 'enter' | 'exit') => !!before && before !== now;
 
 // ---------- met detection (PRD "Met detection") ----------
 export const TOGETHER_M = 150;
