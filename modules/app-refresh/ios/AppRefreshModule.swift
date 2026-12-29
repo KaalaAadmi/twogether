@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import UIKit
 
 // expo-background-task's getStatusAsync() is "available" on every real iPhone; this is the actual system setting.
 public class AppRefreshModule: Module {
