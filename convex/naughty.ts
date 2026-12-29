@@ -2,6 +2,7 @@
 // Nothing here pushes, writes to Google, or logs content. unpair deletes it all.
 import { v } from 'convex/values';
 import { internal } from './_generated/api';
+import { cleanPlace } from './countries';
 import type { Doc } from './_generated/dataModel';
 import { internalMutation, mutation, query, type QueryCtx } from './_generated/server';
 import { CHALLENGES, POSITIONS, TIPS } from './naughtySeed';
@@ -60,6 +61,52 @@ export const setDay = mutation({
     for (const r of rows.slice(count)) await ctx.db.delete(r._id);
     for (let i = rows.length; i < count; i++) await ctx.db.insert('naughtyEntries', { coupleId, loggedBy: user._id, date, at: Date.now() });
   },
+});
+
+// ---------- map ----------
+// Typed in by hand: a country, maybe a city, a date. Never coordinates.
+const place = { countryCode: v.string(), city: v.optional(v.string()), date: v.string() };
+
+export const mapList = query({
+  args: {},
+  handler: async (ctx) => {
+    const { coupleId } = await who(ctx);
+    const rows = await ctx.db.query('naughtyMapEntries').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).take(1000);
+    return rows.map((r) => ({ _id: r._id, countryCode: r.countryCode, city: r.city ?? '', date: r.date })).sort((a, b) => b.date.localeCompare(a.date));
+  },
+});
+
+export const mapAdd = mutation({
+  args: place,
+  handler: async (ctx, a) => {
+    const { coupleId } = await who(ctx);
+    const clean = cleanPlace(a, dublinDate(Date.now()));
+    if (typeof clean === 'string') throw new Error(clean);
+    await ctx.db.insert('naughtyMapEntries', { coupleId, ...clean });
+  },
+});
+
+async function minePlace(ctx: QueryCtx, id: Doc<'naughtyMapEntries'>['_id']) {
+  const { coupleId } = await who(ctx);
+  const row = await ctx.db.get(id);
+  if (!row || row.coupleId !== coupleId) throw new Error('Not found');
+  return row;
+}
+
+// Either of us can fix or delete an entry.
+export const mapUpdate = mutation({
+  args: { id: v.id('naughtyMapEntries'), ...place },
+  handler: async (ctx, { id, ...a }) => {
+    const row = await minePlace(ctx, id);
+    const clean = cleanPlace(a, dublinDate(Date.now()));
+    if (typeof clean === 'string') throw new Error(clean);
+    await ctx.db.replace(row._id, { coupleId: row.coupleId, ...clean });
+  },
+});
+
+export const mapRemove = mutation({
+  args: { id: v.id('naughtyMapEntries') },
+  handler: async (ctx, { id }) => { await ctx.db.delete((await minePlace(ctx, id))._id); },
 });
 
 // ---------- spicy notes ----------

@@ -258,7 +258,7 @@ export default defineSchema({
     coupleId: v.id("couples"), userId: v.id("users"), positionId: v.id("positions"),
     wantToTry: v.boolean(), tried: v.boolean(),
   }).index("by_couple_position", ["coupleId", "positionId"]),
-  naughtyMapEntries: defineTable({                 // later; never coordinates
+  naughtyMapEntries: defineTable({                 // typed by hand; never coordinates
     coupleId: v.id("couples"), countryCode: v.string(), city: v.optional(v.string()), date: v.string(),
   }).index("by_couple", ["coupleId"]),
 });
