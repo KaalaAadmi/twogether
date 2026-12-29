@@ -6,7 +6,8 @@ import { Platform } from 'react-native';
 
 import { isCrossing } from '@convex/rules';
 
-import { getUploadKey, siteUrl } from '@/lib/device';
+import { getUploadKey, renewKey, siteUrl } from '@/lib/device';
+import { withKeyRetry } from '@/lib/rekey';
 import { applyTracking, sendFreshFix } from '@/tasks/location';
 import { GEOFENCE_TASK, STILL_ID } from '@/tasks/regions';
 
@@ -27,14 +28,15 @@ TaskManager.defineTask<{ eventType: Location.GeofencingEventType; region: Locati
   const before = await KV.getItem(`geo-state:${id}`);
   await KV.setItem(`geo-state:${id}`, kind);
   if (!isCrossing(before, kind)) return;
-  const key = await getUploadKey();
-  if (!key) return;
-  try {
-    await fetch(`${siteUrl()}/place-event`, {
+  const at = Date.now();
+  const post = (key: string) =>
+    fetch(`${siteUrl()}/place-event`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-      body: JSON.stringify({ placeId: id, kind, at: Date.now() }),
+      body: JSON.stringify({ placeId: id, kind, at }),
     });
+  try {
+    await withKeyRetry(post, await getUploadKey(), renewKey);
   } catch {
     // ponytail: an alert missed while offline is not replayed; stale "arrived" pushes are worse than none
   }

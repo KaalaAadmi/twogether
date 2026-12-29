@@ -39,7 +39,7 @@ export async function sha256Hex(s: string): Promise<string> {
 }
 
 // ---------- location uploads (untrusted input from the background task) ----------
-export const TRIGGERS = ['heartbeat', 'move', 'refresh', 'live', 'geofence'] as const;
+export const TRIGGERS = ['heartbeat', 'move', 'refresh', 'live', 'geofence', 'foreground'] as const;
 export type Trigger = (typeof TRIGGERS)[number];
 export type Point = { lat: number; lng: number; accuracyM: number; recordedAt: number; battery?: number; charging?: boolean; trigger?: Trigger };
 const MAX_POINTS = 200;

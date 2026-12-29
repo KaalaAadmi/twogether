@@ -6,22 +6,24 @@ import { api } from '@convex/_generated/api';
 import { ConvexReactClient, useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { ConvexProviderWithClerk } from 'convex/react-clerk';
 import * as Linking from 'expo-linking';
+import * as Location from 'expo-location';
 import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, useColorScheme, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, useColorScheme, View } from 'react-native';
 
 import { LockGate } from '@/lib/lock';
 import { useSetup } from '@/lib/setup';
+import { setKeyRenewer } from '@/lib/device';
 import { replayOutbox } from '@/lib/outbox';
 import { registerPush } from '@/lib/push';
 import { useLiveAccuracy, useLiveActivity } from '@/lib/live';
 import { clearWidget, toGlance, useWidgetSync } from '@/lib/widget';
 import { stopSharing } from '@/lib/teardown';
 import { startHeartbeat } from '@/tasks/heartbeat';
-import { startTracking } from '@/tasks/location';
+import { applyTracking, sendFreshFix, startTracking } from '@/tasks/location';
 import { useShareOnTap } from '@/tasks/refresh';
-import { syncGeofences } from '@/tasks/regions';
+import { resumeRegions, syncGeofences } from '@/tasks/regions';
 import { palette, people, ThemeVars } from '@/lib/theme';
 
 const convex = new ConvexReactClient(process.env.EXPO_PUBLIC_CONVEX_URL!);
@@ -73,6 +75,18 @@ function Routes() {
   useLiveAccuracy(!!live?.mine);
   useLiveActivity(ready ? (live === undefined ? undefined : (live?.theirs ?? null)) : undefined, pair?.nickname ?? me?.partner?.name ?? 'Your partner', setLiveTokens);
 
+  // While this phone may register itself, a key the server rejects is replaced (src/lib/rekey.ts).
+  const register = useMutation(api.devices.register);
+  useEffect(() => {
+    if (!ready) return;
+    setKeyRenewer(async () => {
+      const key = await register({ platform: Platform.OS === 'ios' ? 'ios' : 'android' });
+      registerPush(setToken).catch(() => {}); // the new device row has no push token yet
+      return key;
+    });
+    return () => setKeyRenewer(null);
+  }, [ready, register, setToken]);
+
   // Idempotent. Restarts tracking after a reinstall-less relaunch; permission loss just throws and is ignored.
   useEffect(() => {
     if (!ready) return;
@@ -81,6 +95,27 @@ function Routes() {
     registerPush(setToken).catch(() => {});
     replayOutbox(convex).catch(() => {});
   }, [ready, setToken]);
+
+  // At launch and on every return to the app: permissions may have changed in Settings, and someone holding the phone
+  // is a cheap moment to get a fix. Face ID and permission dialogs also count as a return, hence the overlap guard.
+  useEffect(() => {
+    if (!ready) return;
+    let busy = false;
+    const wake = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        if ((await Location.getBackgroundPermissionsAsync()).granted) await Promise.allSettled([applyTracking(), resumeRegions()]);
+        if ((await Location.getForegroundPermissionsAsync()).granted) await sendFreshFix('foreground');
+      } finally {
+        busy = false;
+      }
+    };
+    const run = () => void wake().catch(() => {});
+    run();
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && run());
+    return () => sub.remove();
+  }, [ready]);
 
   // The partner may have unpaired from their phone: stop reporting from this one too.
   const unpaired = !!me && !me.member;

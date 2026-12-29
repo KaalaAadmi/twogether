@@ -3,8 +3,8 @@ import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import { useMutation, useQuery } from 'convex/react';
-import { useState } from 'react';
-import { Linking, Platform, Switch, Text, TextInput, View } from 'react-native';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { AppState, Linking, Platform, Switch, Text, TextInput, View } from 'react-native';
 
 import { BackgroundHealth } from '@/components/BackgroundHealth';
 import { Icon } from '@/components/Icon';
@@ -22,6 +22,7 @@ const BACK: Partial<Record<Step, Step>> = {
   nick: 'paired', notif: 'nick', loc: 'notif', bg: 'loc', battery: 'bg', places: android ? 'battery' : 'bg', milestones: 'places', calendar: 'milestones',
 };
 const DEFAULT_COLOR = '9'; // Blueberry, as in the mockup
+const NEEDS_ALWAYS = `Choose “${android ? 'Allow all the time' : 'Always'}” so your location updates with the app closed.`;
 
 function Perm({ icon, title, body, items, cta, onAllow, onSkip, msg }: {
   icon: GlyphName; title: string; body: string; items: [GlyphName, string][]; cta: string; onAllow: () => void; onSkip: () => void; msg: string;
@@ -89,18 +90,28 @@ export default function Setup() {
     try {
       const fg = await Location.requestForegroundPermissionsAsync();
       if (!fg.granted) return setMsg(`Location is needed so ${partner} can see where you are. Allow it in Settings.`);
+      if (android) return go('bg'); // Android explains "Allow all the time" before sending you to Settings
+      // iOS: ask for "Always" straight away. "Allow Once" or "While Using" lands on the explanation.
+      const bg = await Location.requestBackgroundPermissionsAsync();
+      if (bg.granted) return leaveBackground(true);
       go('bg');
+      setMsg(NEEDS_ALWAYS);
     } catch {
       setMsg('Something went wrong. Try again.');
     }
   };
   // Registers this phone's upload key whether or not "Always" was granted; tracking starts as soon as it is.
+  const leaving = useRef(false); // the permission answer and the return from Settings can both arrive
   const leaveBackground = async (granted: boolean) => {
+    if (leaving.current) return;
+    leaving.current = true;
     try {
       await setUploadKey(await register({ platform: android ? 'android' : 'ios' })); // shown once; losing it just means registering again
       if (granted) await startTracking();
     } catch {
       return setMsg('Could not finish setting up this phone. Check your connection and try again.');
+    } finally {
+      leaving.current = false;
     }
     go(android ? 'battery' : 'places');
   };
@@ -108,12 +119,22 @@ export default function Setup() {
     try {
       const bg = await Location.requestBackgroundPermissionsAsync();
       if (bg.granted) return leaveBackground(true);
-      setMsg(android ? 'Choose “Allow all the time” so your location updates with the app closed.' : 'Choose “Always” so your location updates with the app closed.');
+      setMsg(NEEDS_ALWAYS);
       await Linking.openSettings();
     } catch {
       setMsg('Something went wrong. Try again.');
     }
   };
+
+  // Back from Settings with the permission granted: move on without another tap.
+  const recheck = useEffectEvent(async () => {
+    if ((await Location.getBackgroundPermissionsAsync()).granted) await leaveBackground(true);
+  });
+  useEffect(() => {
+    if (step !== 'bg') return;
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && void recheck().catch(() => {}));
+    return () => sub.remove();
+  }, [step]);
 
   const back = BACK[step];
   const footer: Record<Step, React.ReactNode> = {
@@ -198,7 +219,7 @@ export default function Setup() {
       {step === 'loc' && <Perm icon="pin" title="Share where you are" body="TwoGether shows your partner’s pin and your distance to each other." items={[['eye', 'Only your partner sees it'], ['clock', 'Always shows how old it is'], ['trash', 'Raw points deleted after 48 h']]} cta="Allow location" onAllow={askLocation} onSkip={() => go('bg')} msg={msg} />}
       {step === 'bg' && (android
         ? <Perm icon="pin" title="Allow all the time" body={`On Samsung, choose “Allow all the time”. A small notification will show your distance to ${partner.split(' ')[0]}.`} items={[['bell', 'Ongoing notification: 3.2 km · 2 min ago'], ['batt', 'Next: two battery settings that matter']]} cta="Continue to permission" onAllow={askBackground} onSkip={() => leaveBackground(false)} msg={msg} />
-        : <Perm icon="nav" title="Keep it fresh in the background" body="Choose “Always” so your partner’s view stays current when the app is closed." items={[['batt', 'Balanced accuracy to save battery'], ['pin', 'Arrive and leave alerts work app-closed'], ['stop', 'Turn it off any time in Settings']]} cta="Open settings and choose Always" onAllow={askBackground} onSkip={() => leaveBackground(false)} msg={msg} />)}
+        : <Perm icon="nav" title="Keep it fresh in the background" body="Choose “Always” so your partner’s view stays current when the app is closed." items={[['batt', 'Balanced accuracy to save battery'], ['pin', 'Arrive and leave alerts work app-closed'], ['stop', 'Turn it off any time in Settings']]} cta="Open Settings" onAllow={askBackground} onSkip={() => leaveBackground(false)} msg={msg} />)}
 
       {step === 'battery' && (
         <>

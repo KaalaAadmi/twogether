@@ -11,7 +11,9 @@ import { Banner, Button, Group, Label, Row } from '@/components/ui';
 import { backgroundRefreshOn } from '@/lib/appRefresh';
 import { ageLabel, freshness } from '@/lib/freshness';
 import { useNow } from '@/lib/now';
+import { describeTry } from '@/lib/rekey';
 import { status } from '@/lib/theme';
+import { useLastTry } from '@/tasks/location';
 
 const SLEEP_KEY = 'neverSleeping';
 const android = Platform.OS === 'android';
@@ -47,6 +49,7 @@ export function BackgroundHealth() {
     SecureStore.setItemAsync(SLEEP_KEY, v ? '1' : '0').catch(() => {});
   };
 
+  const lastTry = useLastTry((x) => x.last);
   const last = data?.me?.recordedAt;
   const age = last ? Math.max(0, now - last) : null;
   const allOk = loc === true && (android ? unrestricted === true && slept : refreshOff === false);
@@ -63,6 +66,7 @@ export function BackgroundHealth() {
       <Banner kind={ok ? 'ok' : 'warn'}>
         {age === null ? 'No update from this phone yet.' : ok ? `Reporting normally. ${ageLabel(age)}.` : `${ageLabel(age)}. ${allOk ? 'Walk around a little and it should refresh.' : 'Fix the items below so it keeps updating.'}`}
       </Banner>
+      {lastTry && <Text accessibilityLiveRegion="polite" className="mt-2 px-1 text-[13px] text-muted">{describeTry(lastTry)}</Text>}
       <Label>How this phone shares</Label>
       <View className="gap-2 rounded-[22px] bg-soft p-4">
         <Text className="text-[13px] text-ink">

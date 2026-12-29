@@ -43,6 +43,11 @@ function register() {
   return run;
 }
 
+/** Registers the stored regions if an earlier attempt failed (it throws without "Always"). */
+export async function resumeRegions() {
+  if (!(await Location.hasStartedGeofencingAsync(GEOFENCE_TASK))) await register();
+}
+
 /** Replaces the watched places with this person's own. Safe to call on every change. */
 export async function syncGeofences(places: Place[]) {
   await KV.setItem(PLACES_KEY, JSON.stringify(places.map(({ _id, lat, lng, radiusM }) => ({ _id, lat, lng, radiusM }))));

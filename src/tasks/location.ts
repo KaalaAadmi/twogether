@@ -4,10 +4,12 @@ import * as Location from 'expo-location';
 import KV from 'expo-sqlite/kv-store';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
+import { create } from 'zustand';
 
 import type { Trigger } from '@convex/rules';
 
-import { getUploadKey, siteUrl, unlockUploadKey } from '@/lib/device';
+import { getUploadKey, renewKey, siteUrl, unlockUploadKey } from '@/lib/device';
+import { withKeyRetry, type LastTry } from '@/lib/rekey';
 import { showOnWidget, toGlance, type Raw } from '@/lib/widget';
 import { holdStill } from '@/tasks/regions';
 
@@ -36,7 +38,7 @@ async function getFix(cached: boolean) {
 export async function sendFreshFix(trigger: Trigger) {
   try {
     // Leaving the stationary circle needs a new fix: a cached one may be the very point the circle is centred on.
-    const fix = await getFix(trigger !== 'geofence');
+    const fix = await getFix(trigger !== 'geofence' && trigger !== 'foreground');
     return !!fix && (await report([fix], trigger));
   } catch {
     return false; // ponytail: no retry; the next heartbeat or another Update covers it
@@ -45,8 +47,6 @@ export async function sendFreshFix(trigger: Trigger) {
 
 /** Uploads fixes with this phone's battery level and why they were taken. */
 export async function report(locations: Location.LocationObject[], trigger: Trigger) {
-  const key = await getUploadKey();
-  if (!key) return false;
   let battery: number | undefined;
   let charging: boolean | undefined;
   try {
@@ -66,7 +66,7 @@ export async function report(locations: Location.LocationObject[], trigger: Trig
     charging,
     trigger,
   }));
-  return upload(key, points);
+  return upload(points);
 }
 
 type Point = { lat: number; lng: number; accuracyM: number; recordedAt: number; battery?: number; charging?: boolean; trigger?: Trigger };
@@ -77,14 +77,25 @@ const QUEUE_MAX = 200;
 
 let uploading: Promise<boolean> | undefined;
 
-/** Sends queued + new points; true if the server accepted them. On network/5xx failure they stay queued; on 4xx they are dropped (a retry can't fix them). */
-export function upload(key: string, fresh: Point[]) {
+const LAST_KEY = 'last-upload';
+const storedTry = (): LastTry | null => {
+  try {
+    return JSON.parse(KV.getItemSync(LAST_KEY) ?? 'null');
+  } catch {
+    return null;
+  }
+};
+/** The last upload attempt on this phone, for Background health. */
+export const useLastTry = create<{ last: LastTry | null }>(() => ({ last: storedTry() }));
+
+/** Sends queued + new points; true if the server accepted them. They stay queued on network/5xx failure or a rejected key; other 4xx drop them (a retry can't fix them). */
+export function upload(fresh: Point[]) {
   // Serialise runs so two task invocations can't both read the same queue.
-  uploading = (uploading ?? Promise.resolve(true)).then(() => send(key, fresh)).catch(() => false);
+  uploading = (uploading ?? Promise.resolve(true)).then(() => send(fresh)).catch(() => false);
   return uploading;
 }
 
-async function send(key: string, fresh: Point[]) {
+async function send(fresh: Point[]) {
   let queued: Point[] = [];
   try {
     queued = JSON.parse((await KV.getItem(QUEUE_KEY)) ?? '[]');
@@ -96,24 +107,37 @@ async function send(key: string, fresh: Point[]) {
     .slice(-QUEUE_MAX);
   let keep = true;
   let sent = false;
+  let status: LastTry['status'] = 'offline';
+  let rekeyed = false;
   // A hung request would block every later upload (they run one at a time) and outlast the background window.
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), 8_000);
+  const post = async (key: string) => {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 8_000);
+    try {
+      return await fetch(`${siteUrl()}/location`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+        body: JSON.stringify({ points }),
+        signal: abort.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   try {
-    const res = await fetch(`${siteUrl()}/location`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-      body: JSON.stringify({ points }),
-      signal: abort.signal,
-    });
-    keep = res.status >= 500;
-    sent = res.ok;
-    if (res.ok) await afterUpload(res, points[points.length - 1]);
+    const out = await withKeyRetry(post, await getUploadKey(), renewKey);
+    rekeyed = out.rekeyed;
+    const res = out.res;
+    status = res?.status ?? 'no-key';
+    keep = !res || res.status >= 500 || res.status === 401;
+    sent = !!res?.ok;
+    if (res?.ok) await afterUpload(res, points[points.length - 1]);
   } catch {
     // offline: keep
-  } finally {
-    clearTimeout(timer);
   }
+  const last = { at: Date.now(), status, rekeyed };
+  useLastTry.setState({ last });
+  await KV.setItem(LAST_KEY, JSON.stringify(last)).catch(() => {});
   if (keep) await KV.setItem(QUEUE_KEY, JSON.stringify(points));
   else if (queued.length) await KV.removeItem(QUEUE_KEY);
   return sent;
@@ -133,7 +157,7 @@ async function afterUpload(res: Response, newest: Point | undefined) {
 
 const LIVE_KEY = 'live-accuracy';
 // Bump whenever options() changes, so installed phones pick the new options up.
-const CONFIG_VERSION = 2;
+const CONFIG_VERSION = 3;
 const CONFIG_KEY = 'tracking-config';
 
 function options(live: boolean): Location.LocationTaskOptions {
@@ -162,7 +186,9 @@ let applying: Promise<void> = Promise.resolve();
 export function applyTracking(force = false) {
   const run = applying.then(async () => {
     const live = (await KV.getItem(LIVE_KEY)) === '1';
-    const want = `${CONFIG_VERSION}:${live ? 'live' : 'normal'}`;
+    // iOS starts updates with only "While Using", so the permission is part of the config: granting "Always" restarts them.
+    const always = (await Location.getBackgroundPermissionsAsync()).granted;
+    const want = `${CONFIG_VERSION}:${live ? 'live' : 'normal'}:${always ? 'always' : 'open'}`;
     const started = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK);
     if (!force && started && (await KV.getItem(CONFIG_KEY)) === want) return;
     try {
@@ -197,5 +223,6 @@ export async function setLiveAccuracy(on: boolean) {
 export async function stopLocationTask() {
   await applying;
   if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)) await Location.stopLocationUpdatesAsync(LOCATION_TASK);
-  for (const k of [LIVE_KEY, CONFIG_KEY, QUEUE_KEY]) await KV.removeItem(k);
+  for (const k of [LIVE_KEY, CONFIG_KEY, QUEUE_KEY, LAST_KEY]) await KV.removeItem(k);
+  useLastTry.setState({ last: null });
 }
