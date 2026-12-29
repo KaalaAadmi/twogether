@@ -2,24 +2,23 @@
 import * as Location from 'expo-location';
 import KV from 'expo-sqlite/kv-store';
 import * as TaskManager from 'expo-task-manager';
-import { Platform } from 'react-native';
 
 import { isCrossing } from '@convex/rules';
 
 import { getUploadKey, renewKey, siteUrl } from '@/lib/device';
+import { PRESENCE_REGION } from '@/lib/presence';
 import { withKeyRetry } from '@/lib/rekey';
-import { applyTracking, sendFreshFix } from '@/tasks/location';
+import { sendFreshFix } from '@/tasks/location';
 import { GEOFENCE_TASK, STILL_ID } from '@/tasks/regions';
 
 TaskManager.defineTask<{ eventType: Location.GeofencingEventType; region: Location.LocationRegion }>(GEOFENCE_TASK, async ({ data, error }) => {
   const id = data?.region.identifier;
-  if (error || !id) return;
+  if (error || !id || id === PRESENCE_REGION) return;
   const kind = data.eventType === Location.GeofencingEventType.Enter ? 'enter' : 'exit';
 
   if (id === STILL_ID) {
     if (kind !== 'exit') return;
-    // iOS may have paused updates while still; wake them. The upload then moves the circle to the new spot.
-    if (Platform.OS === 'ios') await applyTracking(true).catch(() => {});
+    // The upload moves the circle to the new spot.
     await sendFreshFix('geofence');
     return;
   }

@@ -11,12 +11,14 @@ import { Banner, Button, Group, Label, Row } from '@/components/ui';
 import { backgroundRefreshOn } from '@/lib/appRefresh';
 import { ageLabel, freshness } from '@/lib/freshness';
 import { useNow } from '@/lib/now';
+import { presence, type PresenceEvent, type PresenceStatus } from '@/lib/presence';
 import { describeTry } from '@/lib/rekey';
 import { status } from '@/lib/theme';
 import { useLastTry } from '@/tasks/location';
 
 const SLEEP_KEY = 'neverSleeping';
 const android = Platform.OS === 'android';
+const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', hour12: false });
 
 /** Live checks for background reporting; re-runs when the app returns from system Settings. */
 export function BackgroundHealth() {
@@ -28,6 +30,7 @@ export function BackgroundHealth() {
   const live = !!useQuery(api.live.status)?.mine;
   // ponytail: Android has no API to read "Never sleeping apps", so this one is self-reported. Revisit if a native module appears.
   const [slept, setSlept] = useState(() => SecureStore.getItem(SLEEP_KEY) === '1');
+  const [native, setNative] = useState<{ status: PresenceStatus; log: PresenceEvent[] } | null>(null); // iOS only
 
   const check = useCallback(async () => {
     setLoc((await Location.getBackgroundPermissionsAsync()).granted);
@@ -36,12 +39,14 @@ export function BackgroundHealth() {
       const on = await backgroundRefreshOn();
       setRefreshOff(on === null ? null : !on);
     }
+    if (presence) setNative({ status: await presence.status(), log: await presence.recentLog() });
   }, []);
   useEffect(() => {
     const run = () => void check().catch(() => {});
     const t = setTimeout(run, 0); // async, so the first result lands outside the effect body
     const sub = AppState.addEventListener('change', (s) => s === 'active' && run());
-    return () => { clearTimeout(t); sub.remove(); };
+    const uploads = presence?.addListener('onUpload', run);
+    return () => { clearTimeout(t); sub.remove(); uploads?.remove(); };
   }, [check]);
 
   const markSlept = (v: boolean) => {
@@ -60,6 +65,7 @@ export function BackgroundHealth() {
   const tick = <Icon name="check" size={18} color={status.fresh} width={2.6} />;
   const fix = (label: string) => <Button sm kind="soft" label={label} onPress={() => Linking.openSettings()} />;
   const ok = allOk && reporting;
+  const move = native?.status.lastUpload;
 
   return (
     <View>
@@ -72,9 +78,20 @@ export function BackgroundHealth() {
         <Text className="text-[13px] text-ink">
           {live ? 'Live sharing: a fix every few seconds until it ends.'
             : android ? 'A fix about every 15 minutes, and when you leave the spot you’re in.'
-              : 'A fix when you move about 200 m. While you’re still, iOS decides when to check: it may be much less often than every 15 minutes.'}
+              : 'Updates when you move a few hundred metres, arrive or leave somewhere, when your partner taps Update, and when you open the app. A force-quit app can’t update.'}
         </Text>
-        <Text className="text-[13px] text-muted">“Update” from your partner works with the app closed, but not if you force-quit it{android ? '.' : ' (swipe it away).'}</Text>
+        {android && <Text className="text-[13px] text-muted">“Update” from your partner works with the app closed, but not if you force-quit it.</Text>}
+        {native && (
+          <>
+            <Text className="text-[13px] text-muted">
+              {`Running: ${[native.status.slc && 'significant moves', native.status.visits && 'visits', native.status.region && 'the circle around you', live && 'live updates'].filter(Boolean).join(', ') || 'nothing (needs “Always”)'}`}
+            </Text>
+            <Text className="text-[13px] text-muted">
+              {move ? `Last move update ${clock(move.at)} · ${move.ok ? 'sent' : move.status ? `error ${move.status}` : 'offline'}` : 'No move update yet'}
+              {native.status.queued ? ` · ${native.status.queued} waiting` : ''}
+            </Text>
+          </>
+        )}
       </View>
       <Label>Checks</Label>
       <Group>
@@ -95,6 +112,19 @@ export function BackgroundHealth() {
         </View>
         <Text className="mt-2 text-[13px] text-muted">Longest silence per day. Amber over 1 h.</Text>
       </View>
+      {native && (
+        <>
+          <Label>Recent location events</Label>
+          <View className="gap-1 rounded-[22px] bg-soft p-4">
+            {native.log.length === 0 && <Text className="text-[13px] text-muted">Nothing yet.</Text>}
+            {[...native.log].reverse().map((e, i) => (
+              <Text key={i} className="text-[13px] text-muted">
+                {[clock(e.at), e.kind, e.accuracyM !== undefined && `±${Math.round(e.accuracyM)} m`, e.status].filter(Boolean).join(' · ')}
+              </Text>
+            ))}
+          </View>
+        </>
+      )}
     </View>
   );
 }

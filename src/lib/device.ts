@@ -1,11 +1,16 @@
 import * as SecureStore from 'expo-secure-store';
 
+import { presence } from '@/lib/presence';
+
 export const UPLOAD_KEY = 'uploadKey';
 export const siteUrl = () => process.env.EXPO_PUBLIC_CONVEX_SITE_URL!;
 
 export const getUploadKey = () => SecureStore.getItemAsync(UPLOAD_KEY);
 // Background tasks run on a locked phone, so the key must be readable after the first unlock (the default is "only while unlocked").
-export const setUploadKey = (k: string) => SecureStore.setItemAsync(UPLOAD_KEY, k, { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK });
+export async function setUploadKey(k: string) {
+  await SecureStore.setItemAsync(UPLOAD_KEY, k, { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK });
+  await presence?.configure(siteUrl(), k); // the native uploader keeps its own copy
+}
 type Renewer = () => Promise<string>;
 let renewer: Renewer | null = null;
 let renewing: Promise<string> | undefined;
@@ -28,7 +33,9 @@ export async function renewKey(used: string | null): Promise<string | null> {
   return Promise.race([renewing, new Promise<null>((resolve) => setTimeout(resolve, 8_000, null))]);
 }
 /** Sign-out: without the key this phone can't upload, whatever wakes it. First run registers a new one. */
-export const clearUploadKey = () => SecureStore.deleteItemAsync(UPLOAD_KEY);
+export async function clearUploadKey() {
+  await Promise.all([SecureStore.deleteItemAsync(UPLOAD_KEY), presence?.stop()]);
+}
 /** Rewrites a key stored by an older build with the looser access. Call while the app is open. */
 export async function unlockUploadKey() {
   const k = await getUploadKey();

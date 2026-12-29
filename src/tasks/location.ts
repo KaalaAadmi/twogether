@@ -9,6 +9,7 @@ import { create } from 'zustand';
 import type { Trigger } from '@convex/rules';
 
 import { getUploadKey, renewKey, siteUrl, unlockUploadKey } from '@/lib/device';
+import { presence } from '@/lib/presence';
 import { withKeyRetry, type LastTry } from '@/lib/rekey';
 import { showOnWidget, toGlance, type Raw } from '@/lib/widget';
 import { holdStill } from '@/tasks/regions';
@@ -18,6 +19,8 @@ export const LOCATION_TASK = 'twogether-location';
 TaskManager.defineTask<{ locations: Location.LocationObject[] }>(LOCATION_TASK, async ({ data, error }) => {
   if (error || !data?.locations?.length) return;
   const live = (await KV.getItem(LIVE_KEY)) === '1';
+  // iOS: these are continuous updates left over from an older build or a finished live share; turn them off.
+  if (presence && !live) await applyTracking().catch(() => {});
   await report(data.locations, live ? 'live' : Platform.OS === 'android' ? 'heartbeat' : 'move');
 });
 
@@ -132,7 +135,7 @@ async function send(fresh: Point[]) {
     // No key at all (signed out): nothing is stored, or it would be uploaded after the next sign-in.
     keep = !!res && (res.status >= 500 || res.status === 401);
     sent = !!res?.ok;
-    if (res?.ok) await afterUpload(res, points[points.length - 1]);
+    if (res?.ok) await afterUpload((await res.json().catch(() => null)) as Reply | null, points[points.length - 1]);
   } catch {
     // offline: keep
   }
@@ -144,9 +147,10 @@ async function send(fresh: Point[]) {
   return sent;
 }
 
+type Reply = { glance: Raw | null; live: boolean };
+
 // Awaited, not fire-and-forget: a background wake is suspended as soon as its task returns.
-async function afterUpload(res: Response, newest: Point | undefined) {
-  const r = (await res.json().catch(() => null)) as { glance: Raw | null; live: boolean } | null;
+async function afterUpload(r: Reply | null, newest?: Point) {
   if (!r) return;
   // ponytail: failures are ignored: the widget keeps its last value, and the next upload sets the circle and accuracy again
   await Promise.allSettled([
@@ -156,22 +160,44 @@ async function afterUpload(res: Response, newest: Point | undefined) {
   ]);
 }
 
+// An upload the native module made itself, while JS happens to be running.
+let renewedAt = 0;
+presence?.addListener('onUpload', async (u) => {
+  const last: LastTry = { at: u.at, status: u.status ?? 'offline', rekeyed: false };
+  useLastTry.setState({ last });
+  await KV.setItem(LAST_KEY, JSON.stringify(last)).catch(() => {});
+  if (u.body) {
+    let reply: Reply | null = null;
+    try {
+      reply = JSON.parse(u.body);
+    } catch {
+      // the widget keeps its last value
+    }
+    await afterUpload(reply).catch(() => {});
+  }
+  // A rejected key keeps the points queued; a new one sends them. Rarely, in case the server rejects that one too.
+  if (u.status === 401 && Date.now() - renewedAt > 10 * 60_000) {
+    renewedAt = Date.now();
+    await renewKey(await getUploadKey()).catch(() => {});
+  }
+});
+
 const LIVE_KEY = 'live-accuracy';
 // Bump whenever options() changes, so installed phones pick the new options up.
-const CONFIG_VERSION = 3;
+const CONFIG_VERSION = Platform.OS === 'ios' ? 4 : 3;
 const CONFIG_KEY = 'tracking-config';
 
 function options(live: boolean): Location.LocationTaskOptions {
   const android = Platform.OS === 'android';
   return {
-    // Live sharing: a fix every 5 to 10 s. Normal: a 15 min heartbeat on Android; on iOS, only after ~200 m of movement.
+    // Live sharing: a fix every 5 to 10 s. Normal: a 15 min heartbeat on Android. iOS only uses these live (see applyTracking).
     accuracy: live ? Location.Accuracy.High : Location.Accuracy.Balanced,
     distanceInterval: live ? 10 : android ? 0 : 200,
     timeInterval: android ? (live ? 5000 : 15 * 60_000) : undefined,
     activityType: Location.ActivityType.Other,
     // iOS powers the GPS down when the phone stops moving. The stationary geofence wakes it again.
     pausesUpdatesAutomatically: !live,
-    showsBackgroundLocationIndicator: true,
+    showsBackgroundLocationIndicator: live,
     foregroundService: {
       notificationTitle: 'TwoGether',
       notificationBody: live ? 'Sharing your live location' : 'Sharing your location with your partner',
@@ -181,17 +207,23 @@ function options(live: boolean): Location.LocationTaskOptions {
 
 let applying: Promise<void> = Promise.resolve();
 /**
- * Makes the running task match the wanted mode. Starting an already-started task just replaces its options, so there is no
- * stop first and no gap. `force` re-applies unchanged options (wakes paused iOS updates).
+ * Makes what is running match the wanted mode. Starting an already-started task just replaces its options, so there is no
+ * stop first and no gap. In normal mode an iPhone runs no continuous updates at all, only the low-power native module.
  */
-export function applyTracking(force = false) {
+export function applyTracking() {
   const run = applying.then(async () => {
     const live = (await KV.getItem(LIVE_KEY)) === '1';
+    if (presence && !live) {
+      if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK)) await Location.stopLocationUpdatesAsync(LOCATION_TASK);
+      await KV.removeItem(CONFIG_KEY);
+      return presence.startNormal(); // after the stop, which also turns significant changes off
+    }
+    await presence?.startNormal(); // keeps running underneath a live share
     // iOS starts updates with only "While Using", so the permission is part of the config: granting "Always" restarts them.
     const always = (await Location.getBackgroundPermissionsAsync()).granted;
     const want = `${CONFIG_VERSION}:${live ? 'live' : 'normal'}:${always ? 'always' : 'open'}`;
     const started = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK);
-    if (!force && started && (await KV.getItem(CONFIG_KEY)) === want) return;
+    if (started && (await KV.getItem(CONFIG_KEY)) === want) return;
     try {
       await Location.startLocationUpdatesAsync(LOCATION_TASK, options(live));
       await KV.setItem(CONFIG_KEY, want);
