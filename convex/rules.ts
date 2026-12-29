@@ -39,9 +39,9 @@ export async function sha256Hex(s: string): Promise<string> {
 }
 
 // ---------- location uploads (untrusted input from the background task) ----------
-export const TRIGGERS = ['heartbeat', 'move', 'refresh', 'live', 'geofence', 'foreground'] as const;
+export const TRIGGERS = ['heartbeat', 'move', 'refresh', 'live', 'geofence', 'foreground', 'slc', 'visit-arrive', 'visit-depart', 'region-exit'] as const;
 export type Trigger = (typeof TRIGGERS)[number];
-export type Point = { lat: number; lng: number; accuracyM: number; recordedAt: number; battery?: number; charging?: boolean; trigger?: Trigger };
+export type Point = { lat: number; lng: number; accuracyM: number; recordedAt: number; battery?: number; charging?: boolean; trigger?: Trigger; arrivedAt?: number; departedAt?: number };
 const MAX_POINTS = 200;
 const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 
@@ -58,6 +58,11 @@ export function parsePoints(body: unknown, now: number): Point[] | null {
     if (num(p.battery) && p.battery >= 0 && p.battery <= 100) pt.battery = Math.round(p.battery);
     if (typeof p.charging === 'boolean') pt.charging = p.charging;
     if (TRIGGERS.includes(p.trigger as Trigger)) pt.trigger = p.trigger as Trigger;
+    // iOS visit times. One that is in this point's future or older than the longest visit we'd believe is dropped, not the point.
+    for (const k of ['arrivedAt', 'departedAt'] as const) {
+      const t = p[k];
+      if (num(t) && t <= p.recordedAt + 5 * 60_000 && t >= p.recordedAt - 7 * 24 * 60 * 60_000) pt[k] = t;
+    }
     out.push(pt);
   }
   return out;
@@ -78,9 +83,13 @@ export type Still = { lat: number; lng: number; since: number };
  * Where the phone has been staying and since when. Each point is compared with the ANCHOR (where the stay began), not the previous
  * point, so a slow walk in small steps still moves on. `points` must be in time order.
  */
-export function stillAfter(prev: Still | undefined, points: { lat: number; lng: number; recordedAt: number }[]): Still | undefined {
+export function stillAfter(prev: Still | undefined, points: { lat: number; lng: number; recordedAt: number; trigger?: Trigger; arrivedAt?: number }[]): Still | undefined {
   let s = prev;
-  for (const p of points) if (!s || haversineM(s, p) > STILL_M) s = { lat: p.lat, lng: p.lng, since: p.recordedAt };
+  for (const p of points) {
+    // iOS knows when a visit began, often minutes before it tells us.
+    if (p.trigger === 'visit-arrive' && p.arrivedAt !== undefined) s = { lat: p.lat, lng: p.lng, since: p.arrivedAt };
+    else if (!s || haversineM(s, p) > STILL_M) s = { lat: p.lat, lng: p.lng, since: p.recordedAt };
+  }
   return s;
 }
 

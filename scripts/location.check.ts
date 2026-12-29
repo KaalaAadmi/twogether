@@ -36,6 +36,21 @@ const p = { lat: 1, lng: 1, accuracyM: 5, recordedAt: now };
 const parsed = parsePoints({ points: [{ ...p, trigger: 'refresh' }, { ...p, trigger: 'bogus' }, p] }, now)!;
 assert.deepEqual(parsed.map((x) => x.trigger), ['refresh', undefined, undefined]);
 
+// iOS visits: arrivedAt sets stillSince, even over an earlier point at the same spot
+const visit = { ...at(0, 30), trigger: 'visit-arrive' as const, arrivedAt: now + 10 * min };
+assert.equal(stillAfter(undefined, [visit])?.since, now + 10 * min);
+assert.equal(stillAfter(still, [visit])?.since, now + 10 * min);
+assert.equal(stillAfter(undefined, [visit, at(0.0002, 90)])?.since, now + 10 * min, 'a nearby point keeps it');
+const native = parsePoints({ points: [
+  { ...p, trigger: 'visit-arrive', arrivedAt: now - min, extra: 1 },
+  { ...p, trigger: 'visit-depart', departedAt: now - min },
+  { ...p, trigger: 'visit-arrive', arrivedAt: now + 60 * min },
+  { ...p, trigger: 'slc', arrivedAt: 'x' }, { ...p, trigger: 'region-exit' },
+] }, now)!;
+assert.deepEqual(native.map((x) => x.trigger), ['visit-arrive', 'visit-depart', 'visit-arrive', 'slc', 'region-exit']);
+assert.deepEqual(native.map((x) => x.arrivedAt ?? x.departedAt), [now - min, now - min, undefined, undefined, undefined], 'bad times are dropped, the point stays');
+assert.ok(!('extra' in native[0]), 'unknown fields are ignored');
+
 // geofence states reported on registration are not arrivals
 assert.ok(!isCrossing(null, 'exit'), 'first report of a place');
 assert.ok(!isCrossing('exit', 'exit'), 'repeat');

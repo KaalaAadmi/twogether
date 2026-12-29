@@ -31,6 +31,7 @@ export const ingest = internalMutation({
       lat: v.number(), lng: v.number(), accuracyM: v.number(), recordedAt: v.number(),
       battery: v.optional(v.number()), charging: v.optional(v.boolean()),
       trigger: v.optional(v.union(...TRIGGERS.map((t) => v.literal(t)))),
+      arrivedAt: v.optional(v.number()), departedAt: v.optional(v.number()),
     })),
   },
   handler: async (ctx, { uploadKeyHash, points }) => {

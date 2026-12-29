@@ -46,4 +46,9 @@ assert.ok(isTogether(fix(53.3498, -6.2603, 16 * min), fix(53.3499, -6.2603, 100 
 assert.ok(isTogether(fix(53.3498, -6.2603, 15 * min), fix(53.3499, -6.2603, 179 * min), [], [], now), 'just inside the cap');
 assert.ok(!isTogether(fix(53.3498, -6.2603, 15 * min), fix(53.3499, -6.2603, 181 * min), [], [], now), 'iPhone silent past the cap');
 assert.ok(!isTogether(fix(53.36, -6.2603), fix(53.3499, -6.2603, 100 * min), [], [], now), 'one moved away: the newer point ends it');
+// iOS visit arrival, then silence: still there up to the cap; a later departure fix elsewhere ends it.
+const arrived = fix(53.3498, -6.2603, 170 * min, 65), partnerNow = fix(53.3499, -6.2603, 5 * min);
+assert.ok(isTogether(arrived, partnerNow, [], [], now), 'arrived, then quiet');
+assert.ok(!isTogether(fix(53.3498, -6.2603, 181 * min, 65), partnerNow, [], [], now), 'quiet past the cap');
+assert.ok(!isTogether(fix(53.36, -6.2603, 2 * min), partnerNow, [], [], now), 'departed');
 console.log('met ok');
