@@ -1,6 +1,5 @@
 import { api } from '@convex/_generated/api';
 import { useQuery } from 'convex/react';
-import * as BackgroundTask from 'expo-background-task';
 import * as Battery from 'expo-battery';
 import * as Location from 'expo-location';
 import * as SecureStore from 'expo-secure-store';
@@ -9,6 +8,7 @@ import { AppState, Linking, Platform, Pressable, Text, View } from 'react-native
 
 import { Icon } from '@/components/Icon';
 import { Banner, Button, Group, Label, Row } from '@/components/ui';
+import { backgroundRefreshOn } from '@/lib/appRefresh';
 import { ageLabel, freshness } from '@/lib/freshness';
 import { useNow } from '@/lib/now';
 import { status } from '@/lib/theme';
@@ -30,7 +30,10 @@ export function BackgroundHealth() {
   const check = useCallback(async () => {
     setLoc((await Location.getBackgroundPermissionsAsync()).granted);
     if (android) setUnrestricted(!(await Battery.isBatteryOptimizationEnabledAsync()));
-    else setRefreshOff((await BackgroundTask.getStatusAsync()) === BackgroundTask.BackgroundTaskStatus.Restricted);
+    else {
+      const on = await backgroundRefreshOn();
+      setRefreshOff(on === null ? null : !on);
+    }
   }, []);
   useEffect(() => {
     const run = () => void check().catch(() => {});

@@ -19,9 +19,9 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(LOCATION_TASK, 
   await report(data.locations, live ? 'live' : Platform.OS === 'android' ? 'heartbeat' : 'move');
 });
 
-/** A position now: one under a minute old if the phone has it, otherwise a new Balanced fix. null if none within 20 s. */
-async function getFix() {
-  const recent = await Location.getLastKnownPositionAsync({ maxAge: 60_000 });
+/** A position now: one under a minute old if `cached` allows and the phone has it, otherwise a new Balanced fix. null if none within 20 s. */
+async function getFix(cached: boolean) {
+  const recent = cached ? await Location.getLastKnownPositionAsync({ maxAge: 60_000 }) : null;
   if (recent) return recent;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<null>((resolve) => (timer = setTimeout(resolve, 20_000, null)));
@@ -32,13 +32,12 @@ async function getFix() {
   }
 }
 
-/** Gets a fix and uploads it. false (never throws) without permission or a GPS fix. Fits iOS's ~30 s background window. */
+/** Gets a fix and uploads it. true only if the server took it; never throws. Fits iOS's ~30 s background window. */
 export async function sendFreshFix(trigger: Trigger) {
   try {
-    const fix = await getFix();
-    if (!fix) return false;
-    await report([fix], trigger);
-    return true;
+    // Leaving the stationary circle needs a new fix: a cached one may be the very point the circle is centred on.
+    const fix = await getFix(trigger !== 'geofence');
+    return !!fix && (await report([fix], trigger));
   } catch {
     return false; // ponytail: no retry; the next heartbeat or another Update covers it
   }
@@ -47,7 +46,7 @@ export async function sendFreshFix(trigger: Trigger) {
 /** Uploads fixes with this phone's battery level and why they were taken. */
 export async function report(locations: Location.LocationObject[], trigger: Trigger) {
   const key = await getUploadKey();
-  if (!key) return;
+  if (!key) return false;
   let battery: number | undefined;
   let charging: boolean | undefined;
   try {
@@ -67,7 +66,7 @@ export async function report(locations: Location.LocationObject[], trigger: Trig
     charging,
     trigger,
   }));
-  await upload(key, points);
+  return upload(key, points);
 }
 
 type Point = { lat: number; lng: number; accuracyM: number; recordedAt: number; battery?: number; charging?: boolean; trigger?: Trigger };
@@ -76,12 +75,12 @@ const QUEUE_KEY = 'location-queue';
 // Server accepts at most 200 points per request; keep the newest 200 offline.
 const QUEUE_MAX = 200;
 
-let uploading: Promise<void> | undefined;
+let uploading: Promise<boolean> | undefined;
 
-/** Sends queued + new points. On network/5xx failure they stay queued; on 4xx they are dropped (a retry can't fix them). */
+/** Sends queued + new points; true if the server accepted them. On network/5xx failure they stay queued; on 4xx they are dropped (a retry can't fix them). */
 export function upload(key: string, fresh: Point[]) {
   // Serialise runs so two task invocations can't both read the same queue.
-  uploading = (uploading ?? Promise.resolve()).then(() => send(key, fresh)).catch(() => {});
+  uploading = (uploading ?? Promise.resolve(true)).then(() => send(key, fresh)).catch(() => false);
   return uploading;
 }
 
@@ -96,6 +95,7 @@ async function send(key: string, fresh: Point[]) {
     .sort((a, b) => a.recordedAt - b.recordedAt)
     .slice(-QUEUE_MAX);
   let keep = true;
+  let sent = false;
   // A hung request would block every later upload (they run one at a time) and outlast the background window.
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 8_000);
@@ -107,6 +107,7 @@ async function send(key: string, fresh: Point[]) {
       signal: abort.signal,
     });
     keep = res.status >= 500;
+    sent = res.ok;
     if (res.ok) await afterUpload(res, points[points.length - 1]);
   } catch {
     // offline: keep
@@ -115,6 +116,7 @@ async function send(key: string, fresh: Point[]) {
   }
   if (keep) await KV.setItem(QUEUE_KEY, JSON.stringify(points));
   else if (queued.length) await KV.removeItem(QUEUE_KEY);
+  return sent;
 }
 
 // Awaited, not fire-and-forget: a background wake is suspended as soon as its task returns.

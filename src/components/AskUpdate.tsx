@@ -10,7 +10,8 @@ const WAIT_MS = 60_000;
 export function useAskUpdate(lastAt: number | undefined) {
   const request = useMutation(api.refresh.request);
   const last = useQuery(api.refresh.status);
-  const now = useNow(5_000);
+  // Tick fast only while an ask is open: the Map screen stays mounted.
+  const now = useNow(last && !last.answeredAt ? 5_000 : 30_000);
 
   const ask = async () => {
     try {
