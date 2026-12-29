@@ -5,8 +5,8 @@ import type { ConvexReactClient } from 'convex/react';
 
 // Edits made while offline survive a force-quit: each is written here first and removed once the server answers.
 // Convex replays its own in-memory queue on reconnect; this covers the app being killed in between.
-// Repeats are safe: addBlock/contribute carry a client id the server remembers, and editBlock is last-write-wins.
-const FNS = { 'notes.addBlock': api.notes.addBlock, 'notes.editBlock': api.notes.editBlock, 'goals.contribute': api.goals.contribute } as const;
+// Repeats are safe: addBlock/contribute carry a client id the server remembers; editBlock and setBought are last-write-wins.
+const FNS = { 'notes.addBlock': api.notes.addBlock, 'notes.editBlock': api.notes.editBlock, 'notes.setBought': api.notes.setBought, 'goals.contribute': api.goals.contribute } as const;
 type Name = keyof typeof FNS;
 type Entry = { id: string; name: Name; args: Record<string, unknown> };
 const KEYED = new Set<Name>(['notes.addBlock', 'goals.contribute']);
