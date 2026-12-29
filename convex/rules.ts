@@ -368,6 +368,41 @@ export function cleanMoment(
   return { ...(caption && { caption }), ...(placeName && { placeName }) };
 }
 
+// A widget post: a photo or doodle (one uploaded picture) or a short note. Never both.
+export function cleanPost(coupleId: string, a: { kind: 'photo' | 'note' | 'doodle'; text?: string; mediaKey?: string }): { text?: string; mediaKey?: string } | string {
+  if (a.kind === 'note') {
+    const text = a.text?.trim() ?? '';
+    return !text || [...text].length > 140 || a.mediaKey ? 'A note is 1 to 140 characters' : { text };
+  }
+  return a.mediaKey && keyOk(coupleId, a.mediaKey, false) ? { mediaKey: a.mediaKey } : 'Bad picture';
+}
+
+// ---------- period sharing ----------
+export type Period = { startDate: string; endDate: string; flow?: string };
+const FLOW = ['', 'light', 'medium', 'heavy']; // Health Connect's 0 (unknown) to 3
+
+/** Periods with the heaviest flow logged on any of their days. */
+export function periodsFrom(periods: { startDate: string; endDate: string }[], flows: { date: string; flow: number }[]): Period[] {
+  return periods.map((p) => {
+    const most = FLOW[Math.max(0, ...flows.filter((f) => f.date >= p.startDate && f.date <= p.endDate).map((f) => f.flow))];
+    return { ...p, ...(most && { flow: most }) };
+  });
+}
+/** What the server keeps from an upload: real dates, oldest first, flow only when it is being shared. */
+export function cleanPeriods(rows: Period[], keepFlow: boolean): Period[] {
+  return rows
+    .filter((p) => validDate(p.startDate) && validDate(p.endDate) && p.endDate >= p.startDate)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate))
+    .slice(-30)
+    .map((p) => ({ startDate: p.startDate, endDate: p.endDate, ...(keepFlow && FLOW.includes(p.flow ?? '') && p.flow && { flow: p.flow }) }));
+}
+/** Next start from the average of her last six cycles. Gaps outside 15-60 days are missed or doubled entries. Null with no full cycle yet. */
+export function predictPeriod(starts: string[]): string | null {
+  const s = [...starts].sort();
+  const gaps = s.slice(1).map((d, i) => Math.round((Date.parse(d) - Date.parse(s[i])) / 86_400_000)).filter((n) => n >= 15 && n <= 60).slice(-6);
+  return gaps.length ? addDays(s[s.length - 1], Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length)) : null;
+}
+
 // Note card colours (pastels from the mockup). Stored as the hex; anything not in this list is refused.
 export const NOTE_COLORS = ['#FFF1CF', '#E7EBFC', '#FBE4E8', '#DDF1E5', '#F1E4F7', '#FFE5D6'];
 

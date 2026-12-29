@@ -155,11 +155,12 @@ export const remove = mutation({
 const TEXT = {
   outfit: ['asked for an outfit verdict', 'urgent', 'outfit'], post: ['shared a moment', 'default', 'comments'], verdict: ['answered your outfit check', 'default', 'outfit'],
   comment: ['commented on a moment', 'default', 'comments'], reaction: ['reacted to a moment', 'default', 'comments'],
+  postReaction: ['reacted to your post', 'default', 'comments'],
 } as const;
 
 // Generic wording only: never the caption or the photo.
 export const notify = internalAction({
-  args: { fromId: v.id('users'), toId: v.id('users'), what: v.union(v.literal('outfit'), v.literal('post'), v.literal('verdict'), v.literal('comment'), v.literal('reaction')) },
+  args: { fromId: v.id('users'), toId: v.id('users'), what: v.union(v.literal('outfit'), v.literal('post'), v.literal('verdict'), v.literal('comment'), v.literal('reaction'), v.literal('postReaction')) },
   handler: async (ctx, { fromId, toId, what }) => {
     const name = await ctx.runQuery(internal.push.label, { fromId, toId });
     await ctx.runAction(internal.push.send, { toId, title: `${name} ${TEXT[what][0]}`, channelId: TEXT[what][1], pref: TEXT[what][2] });

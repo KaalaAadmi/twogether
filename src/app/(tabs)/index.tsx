@@ -14,10 +14,12 @@ import { useAskUpdate } from '@/components/AskUpdate';
 import { VisitPrompt } from '@/components/VisitPrompt';
 import { useToast } from '@/components/Toast';
 import { colorHex, localDate } from '@/lib/calendar';
+import { useCycleSync } from '@/lib/cycleSync';
 import { ageLabel, distanceLabel, freshness, stayLabel } from '@/lib/freshness';
 import { HEAT } from '@/lib/heat';
 import { enterNaughty } from '@/lib/lock';
 import { useNow } from '@/lib/now';
+import { usePostWidgetSync } from '@/lib/postWidget';
 import { Icon } from '@/components/Icon';
 
 const COL = { outfit: '#E2546B', food: '#E3A21A', general: '#4A63D9' } as const;
@@ -310,12 +312,33 @@ function MilestoneCard() {
   );
 }
 
+// Only while they share it. An estimate, said as one.
+function CycleCard({ name }: { name: string }) {
+  const data = useQuery(api.cycle.partner);
+  const today = localDate(useNow(60_000));
+  if (!data?.last) return null;
+  const days = data.next ? daysBetween(today, data.next) : null;
+  const title = days === null ? 'Not enough history for an estimate' : days > 1 ? `Period likely in ~${days} days (estimate)` : days >= -1 ? 'Period likely about now (estimate)' : `Period expected ~${-days} days ago (estimate)`;
+  const { startDate, flow } = data.last;
+  return (
+    <Card className="flex-row items-center gap-3">
+      <Icon name="drop" size={20} color="ink" />
+      <View className="flex-1">
+        <Text className="font-bold text-ink">{title}</Text>
+        <Text className="text-[13px] text-muted">{`${name} · last started ${new Date(`${startDate}T12:00:00`).toLocaleDateString('en-IE', { day: 'numeric', month: 'short' })}${flow ? ` · ${flow} flow` : ''}`}</Text>
+      </View>
+    </Card>
+  );
+}
+
 export default function Home() {
   const { top } = useSafeAreaInsets();
   const me = useQuery(api.users.me);
   const pair = useQuery(api.locations.pair);
   const name = me?.member?.partnerNickname ?? me?.partner?.name ?? 'Partner';
   const now = useNow();
+  usePostWidgetSync();
+  useCycleSync();
   const stale = !!pair?.partner && freshness(Math.max(0, now - pair.partner.recordedAt)) === 'stale';
   return (
     <ScrollView className="bg-bg" contentContainerClassName="gap-3 px-4 pb-8" contentContainerStyle={{ paddingTop: top + 6 }}>
@@ -344,6 +367,7 @@ export default function Home() {
       <MetCard />
       <EventCard />
       <MilestoneCard />
+      <CycleCard name={name} />
       <TipCard />
       <Card onPress={() => router.push('/together')} label="Together: challenges and quizzes" className="flex-row items-center gap-3">
         <Icon name="heart" size={20} color="ink" />
@@ -351,6 +375,11 @@ export default function Home() {
         <Icon name="chev" size={17} color="muted" />
       </Card>
       <LatestMoment name={name} />
+      <Card onPress={() => router.push('/post/new')} label="Send a photo, note or doodle to their widget" className="flex-row items-center gap-3">
+        <Icon name="brush" size={20} color="ink" />
+        <Text className="flex-1 font-bold text-ink">Send to their widget</Text>
+        <Icon name="chev" size={17} color="muted" />
+      </Card>
     </ScrollView>
   );
 }

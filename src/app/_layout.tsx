@@ -125,6 +125,9 @@ function Routes() {
         <Stack.Screen name="naughty" options={{ animation: 'fade' }} />
         <Stack.Screen name="moment/new" options={{ headerShown: true, title: 'New moment' }} />
         <Stack.Screen name="moment/[id]" options={{ headerShown: true, title: '' }} />
+        <Stack.Screen name="post/new" options={{ headerShown: true, title: 'For their widget' }} />
+        <Stack.Screen name="post/[id]" options={{ headerShown: true, title: '' }} />
+        <Stack.Screen name="cycle" options={{ headerShown: true, title: 'Period sharing' }} />
         <Stack.Screen name="unpair" options={{ headerShown: true, title: 'Unpair' }} />
         <Stack.Screen name="places" options={{ headerShown: true, title: 'My places' }} />
         <Stack.Screen name="partner" options={{ headerShown: true, title: '' }} />

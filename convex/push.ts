@@ -97,6 +97,25 @@ export const distancePing = internalAction({
   },
 });
 
+const POSTED = { photo: 'sent you a photo', note: 'left you a note', doodle: 'sent you a doodle' };
+// A new widget post: one visible, generic notification that also wakes the app to redraw the widget (never the content itself).
+export const postPing = internalAction({
+  args: { fromId: v.id('users'), toId: v.id('users'), what: v.union(v.literal('photo'), v.literal('note'), v.literal('doodle')) },
+  handler: async (ctx, { fromId, toId, what }) => {
+    const wants = await ctx.runQuery(internal.push.wants, { userId: toId, pref: 'posts' });
+    const [name, devices] = await Promise.all([ctx.runQuery(internal.push.label, { fromId, toId }), ctx.runQuery(internal.push.devicesFor, { userId: toId })]);
+    const data = { type: 'post' }, title = `${name} ${POSTED[what]}`;
+    const msgs = devices.flatMap((d) => [
+      ...(wants ? [{ to: d.token, title, data, sound: 'default', channelId: 'default', priority: 'high', ...(d.platform === 'ios' && { contentAvailable: true }) }] : []),
+      // Android only runs the background task for a data-only message.
+      ...(d.platform === 'android' ? [{ to: d.token, data, priority: 'high', channelId: 'default' }] : []),
+    ]);
+    if (!msgs.length) return;
+    const res = await fetch('https://exp.host/--/api/v2/push/send', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(msgs) });
+    if (!res.ok) throw new Error(`Expo push ${res.status}`);
+  },
+});
+
 // Android: the partner's "on my way" as a Live Update / Now Bar notification (src/lib/liveUpdate.ts). Data-only, so it also works with the app closed.
 export const livePing = internalAction({
   args: { id: v.id('liveSessions') },

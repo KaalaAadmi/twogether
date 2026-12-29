@@ -1,6 +1,6 @@
 // Run: node scripts/rules.check.ts
 import assert from 'node:assert/strict';
-import { cleanNickname, haversineM, isRedeemable, newCode, normalizeCode, parsePoints, sha256Hex, splitLines, splitLink, validDate, cleanGoal, goalProgress, cleanEvent, rowFromGoogle, cleanMilestone, nextOccurrence, daysBetween, allDayBody, heatGrid, pinkShade, isNewPlace, cleanMemory, thumbKey, liveEndsAt, etaMin, arrived, LIVE_CAP_MS, liveCard, audioKeyOk, cleanStory, readSeconds, storyPrompt, parseStory, MAX_RECORD_S, mmss, countdownText } from '../convex/rules.ts';
+import { cleanNickname, haversineM, isRedeemable, newCode, normalizeCode, parsePoints, sha256Hex, splitLines, splitLink, validDate, cleanGoal, goalProgress, cleanEvent, rowFromGoogle, cleanMilestone, nextOccurrence, daysBetween, allDayBody, heatGrid, pinkShade, isNewPlace, cleanMemory, thumbKey, liveEndsAt, etaMin, arrived, LIVE_CAP_MS, liveCard, audioKeyOk, cleanStory, readSeconds, storyPrompt, parseStory, MAX_RECORD_S, mmss, countdownText, cleanPost, periodsFrom, cleanPeriods, predictPeriod } from '../convex/rules.ts';
 
 // notes
 assert.deepEqual(splitLines(' milk \n\n  eggs\nabcdef', 3), ['mil', 'egg', 'abc']);
@@ -80,6 +80,16 @@ assert.equal(countdownText(7, 'our trip'), '7 days to our trip');
 assert.equal(countdownText(1, 'our trip'), '1 day to our trip');
 assert.equal(countdownText(0, 'our trip'), 'Today: our trip');
 assert.equal(countdownText(3, 'our trip'), null);
+const pic = 'c1/0f8fad5b-d9cb-469f-a165-70867728950e.jpg';
+assert.deepEqual(cleanPost('c1', { kind: 'photo', mediaKey: pic }), { mediaKey: pic });
+assert.equal(typeof cleanPost('c2', { kind: 'doodle', mediaKey: pic }), 'string'); // another couple's picture
+assert.deepEqual(cleanPost('c1', { kind: 'note', text: ' hi ' }), { text: 'hi' });
+assert.equal(typeof cleanPost('c1', { kind: 'note', text: 'x'.repeat(141) }), 'string');
+assert.equal(predictPeriod(['2026-01-01']), null);
+assert.equal(predictPeriod(['2026-01-29', '2026-01-01', '2026-02-28']), '2026-03-29'); // 28 and 30 days: average 29
+assert.equal(predictPeriod(['2026-01-01', '2026-01-29', '2026-06-01']), '2026-06-29'); // a long gap is a missed entry, not a cycle
+assert.deepEqual(periodsFrom([{ startDate: '2026-01-01', endDate: '2026-01-05' }], [{ date: '2026-01-02', flow: 3 }, { date: '2026-01-03', flow: 1 }, { date: '2026-02-01', flow: 2 }]), [{ startDate: '2026-01-01', endDate: '2026-01-05', flow: 'heavy' }]);
+assert.deepEqual(cleanPeriods([{ startDate: '2026-01-01', endDate: '2026-01-05', flow: 'heavy' }, { startDate: 'x', endDate: 'y' }], false), [{ startDate: '2026-01-01', endDate: '2026-01-05' }]);
 console.log('rules ok');
 
 // milestones

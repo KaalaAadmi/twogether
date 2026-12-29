@@ -65,6 +65,7 @@ export default function Settings() {
 
       <Label>Connections</Label>
       <Group>
+        {Platform.OS === 'android' && <Row icon="drop" title="Period sharing" sub="From Health Connect · off unless you turn it on" right={<Chev />} onPress={go('/cycle')} />}
         <Row icon="cal" title="Google Calendar" sub={me?.couple?.calendarName ?? 'Not chosen'} right={<Chev />} onPress={go('/calendar-pick')} />
         <Row icon="batt" title="Battery & background" sub="Health check" right={<Chev />} onPress={go('/background')} />
       </Group>

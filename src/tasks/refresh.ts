@@ -7,6 +7,7 @@ import { Platform } from 'react-native';
 
 import { distanceLabel } from '@/lib/freshness';
 import { showLive } from '@/lib/liveUpdate';
+import { refreshPostWidget } from '@/lib/postWidget';
 import { sendFreshFix } from '@/tasks/location';
 
 const REFRESH_TASK = 'twogether-refresh';
@@ -54,6 +55,7 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(REFRESH_TASK, asyn
   if ('actionIdentifier' in data) return NoData;
   const p = payload(data.data);
   if (p?.type === 'refresh') return (await answer(p)) ? NewData : NoData;
+  if (p?.type === 'post') return refreshPostWidget().then(() => NewData, () => NoData); // no retry: opening the app redraws it
   if (p?.type === 'live') showLive(p);
   else if (p?.type === 'distance') await showDistance(p).catch(() => {}); // ponytail: no retry; a later upload sends a new one
   return NoData;

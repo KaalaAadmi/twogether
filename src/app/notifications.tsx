@@ -9,7 +9,7 @@ import type { GlyphName } from '@/lib/glyphs';
 // Mockup `settings-notif`. Keys match PREFS in convex/pairing.ts and the `pref` passed to push.send; absent = on (countdowns, sharePrompt: off).
 const SECTIONS: { label: string; rows: { key: string; icon: GlyphName; title: string; sub?: string; off?: boolean }[] }[] = [
   { label: 'Location', rows: [{ key: 'place', icon: 'pin', title: 'Arrives & leaves', sub: '“Someone got home”' }, { key: 'onway', icon: 'nav', title: 'On my way', sub: 'Live sharing' }, { key: 'sharePrompt', icon: 'pin', title: 'Ask me to share', sub: 'If my phone can’t answer in the background, show me a notification to share', off: true }] },
-  { label: 'Connection', rows: [{ key: 'nudge', icon: 'heart', title: 'Nudges' }, { key: 'outfit', icon: 'shirt', title: 'Outfit checks', sub: 'Urgent' }, { key: 'comments', icon: 'msg', title: 'Comments & reactions' }, { key: 'memories', icon: 'heart', title: 'New place together', sub: 'Offer to save it to Memories' }] },
+  { label: 'Connection', rows: [{ key: 'nudge', icon: 'heart', title: 'Nudges' }, { key: 'outfit', icon: 'shirt', title: 'Outfit checks', sub: 'Urgent' }, { key: 'comments', icon: 'msg', title: 'Comments & reactions' }, { key: 'posts', icon: 'img', title: 'Widget photos & notes' }, { key: 'memories', icon: 'heart', title: 'New place together', sub: 'Offer to save it to Memories' }] },
   { label: 'Calendar', rows: [{ key: 'events', icon: 'cal', title: 'New & changed events' }, { key: 'countdowns', icon: 'cake', title: 'Countdowns', off: true }] },
 ];
 
