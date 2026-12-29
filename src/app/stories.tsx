@@ -1,7 +1,7 @@
 import { api } from '@convex/_generated/api';
-import { useAction, useQuery } from 'convex/react';
-import { router } from 'expo-router';
-import { useState } from 'react';
+import { useMutation, useQuery } from 'convex/react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { Icon } from '@/components/Icon';
@@ -32,9 +32,15 @@ function Stories({ items }: { items: Story[] }) {
 
 export default function BedtimeStories() {
   const list = useQuery(api.stories.list);
-  const generate = useAction(api.stories.generate);
-  const [busy, setBusy] = useState(false);
-  const write = () => { setBusy(true); generate().then(open).catch((e) => Alert.alert("Couldn't write a story", msg(e))).finally(() => setBusy(false)); };
+  const generate = useMutation(api.stories.generate);
+  const job = useQuery(api.stories.writing);
+  const [sending, setSending] = useState(false);
+  const mine = useRef<string | null>(null); // the story I asked for here: open it when it arrives
+  const busy = sending || job?.status === 'queued' || job?.status === 'running';
+  const write = () => { setSending(true); generate().then((id) => { mine.current = id; }).catch((e) => Alert.alert("Couldn't write a story", msg(e))).finally(() => setSending(false)); };
+  useFocusEffect(useCallback(() => {
+    if (job && job._id === mine.current && job.storyId) { mine.current = null; open(job.storyId); }
+  }, [job]));
   if (!list) return null;
   const { library, written, recordings } = list;
   const tonight = written[0] ?? library.find((l) => !l.reads) ?? library[0]; // newest written for you, else the first library story you haven't finished
@@ -56,8 +62,9 @@ export default function BedtimeStories() {
       )}
       <Label>Written for us</Label>
       {written.length > 0 ? <Stories items={written} /> : <Text className="px-1 text-[13px] text-muted">Nothing yet. Have one written about the two of you.</Text>}
-      <View className="mt-3"><Button label={busy ? 'Writing…' : 'Write with AI'} disabled={busy} icon={<Icon name="spark" size={18} color="bg" />} onPress={write} /></View>
-      {busy && <Text accessibilityLiveRegion="polite" className="mt-3 text-center text-[13px] text-muted">Writing a story about the two of you. This takes about 20 seconds.</Text>}
+      <View className="mt-3"><Button label={busy ? 'Writing your story…' : 'Write with AI'} disabled={busy} icon={<Icon name="spark" size={18} color="bg" />} onPress={write} /></View>
+      {busy && <Text accessibilityLiveRegion="polite" className="mt-3 text-center text-[13px] text-muted">Writing a story about the two of you. You can leave this screen; it will appear here. If the AI box is off, it waits.</Text>}
+      {job?.status === 'failed' && <Text accessibilityLiveRegion="polite" className="mt-3 text-center text-[13px] text-alert">The last story couldn’t be written. Try again.</Text>}
       {recordings.length > 0 && (
         <>
           <Label>Our recordings</Label>

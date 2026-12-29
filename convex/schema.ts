@@ -205,14 +205,17 @@ export default defineSchema({
     pool: v.union(v.literal("pg"), v.literal("spicy")), text: v.string(),
     coupleId: v.optional(v.id("couples")),         // null = built-in
     createdBy: v.optional(v.id("users")), active: v.boolean(),
-  }).index("by_pool", ["pool"]),
+    source: v.optional(v.literal("ai")),
+  }).index("by_pool", ["pool"]).index("by_pool_couple", ["pool", "coupleId"]),
   tipVotes: defineTable({ tipId: v.id("tips"), userId: v.id("users"), vote: v.number() })
     .index("by_tip_user", ["tipId", "userId"]),
 
   challenges: defineTable({                        // built-in decks
     deck: v.union(v.literal("pg"), v.literal("naughty")), title: v.string(), description: v.string(),
     category: v.string(), context: v.union(v.literal("together"), v.literal("apart"), v.literal("either")),
-  }).index("by_deck", ["deck"]),
+    coupleId: v.optional(v.id("couples")),         // set on AI cards: theirs only
+    source: v.optional(v.literal("ai")), skippedBy: v.optional(v.array(v.id("users"))),
+  }).index("by_deck", ["deck"]).index("by_deck_couple", ["deck", "coupleId"]),
   challengeCompletions: defineTable({
     coupleId: v.id("couples"), challengeId: v.id("challenges"), completedBy: v.id("users"), at: v.number(),
   }).index("by_couple", ["coupleId"]),
@@ -256,9 +259,11 @@ export default defineSchema({
   naughtyEntries: defineTable({
     coupleId: v.id("couples"), loggedBy: v.id("users"), date: v.string(), at: v.number(),
   }).index("by_couple_date", ["coupleId", "date"]),
-  positions: defineTable({                         // built-in text cards
+  positions: defineTable({                         // text cards: built-in, or written by the AI box for one couple
     title: v.string(), description: v.string(), difficulty: v.number(), tags: v.array(v.string()),
-  }),
+    coupleId: v.optional(v.id("couples")),         // set on AI cards: theirs only
+    source: v.optional(v.literal("ai")), skippedBy: v.optional(v.array(v.id("users"))),
+  }).index("by_couple", ["coupleId"]),
   positionMarks: defineTable({
     coupleId: v.id("couples"), userId: v.id("users"), positionId: v.id("positions"),
     wantToTry: v.boolean(), tried: v.boolean(),
@@ -266,4 +271,20 @@ export default defineSchema({
   naughtyMapEntries: defineTable({                 // typed by hand; never coordinates
     coupleId: v.id("couples"), countryCode: v.string(), city: v.optional(v.string()), date: v.string(),
   }).index("by_couple", ["coupleId"]),
+
+  // ---------- home AI box ----------
+  aiJobs: defineTable({                            // queued for the worker on the box; deleted on unpair
+    kind: v.union(v.literal("story"), v.literal("spicyTips"), v.literal("dares"), v.literal("positions")),
+    coupleId: v.id("couples"), userId: v.optional(v.id("users")), // who asked for a story
+    input: v.object({
+      names: v.optional(v.array(v.string())), memories: v.optional(v.array(v.string())), // stories
+      liked: v.optional(v.array(v.string())), avoid: v.optional(v.array(v.string())),    // naughty: card text only
+    }),
+    status: v.union(v.literal("queued"), v.literal("running"), v.literal("done"), v.literal("failed")),
+    attempts: v.number(), createdAt: v.number(),
+    startedAt: v.optional(v.number()), finishedAt: v.optional(v.number()), error: v.optional(v.string()),
+    manual: v.optional(v.boolean()),               // "Ask for new ones"
+    storyId: v.optional(v.id("stories")),
+  }).index("by_status_created", ["status", "createdAt"]).index("by_couple_kind_created", ["coupleId", "kind", "createdAt"]),
+  aiWorker: defineTable({ lastSeenAt: v.number() }), // one row; its own table so the 15 s heartbeat touches nothing else
 });

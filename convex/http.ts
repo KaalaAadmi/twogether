@@ -1,6 +1,7 @@
 import { httpRouter } from 'convex/server';
 import { internal } from './_generated/api';
 import { httpAction } from './_generated/server';
+import { sameString } from './aiRules';
 import { parsePoints, sha256Hex } from './rules';
 
 const http = httpRouter();
@@ -62,6 +63,41 @@ http.route({
     if (!channelId || !token) return new Response('unauthorized', { status: 401 });
     const ok = await ctx.runMutation(internal.calendar.ping, { channelId, token });
     return ok ? new Response(null, { status: 204 }) : new Response('unauthorized', { status: 401 });
+  }),
+});
+
+// The worker on the home AI box (tools/ai-worker). It calls in; nothing ever connects to the box.
+async function fromWorker(req: Request) {
+  const secret = process.env.AI_WORKER_SECRET;
+  if (!secret) return false;
+  const got = req.headers.get('authorization')?.replace(/^Bearer /, '') ?? '';
+  return sameString(await sha256Hex(got), await sha256Hex(secret));
+}
+
+http.route({
+  path: '/ai/next',
+  method: 'POST',
+  handler: httpAction(async (ctx, req) => {
+    if (!(await fromWorker(req))) return new Response('unauthorized', { status: 401 });
+    const job = await ctx.runMutation(internal.ai.claim, {});
+    return job ? Response.json(job) : new Response(null, { status: 204 });
+  }),
+});
+
+http.route({
+  path: '/ai/result',
+  method: 'POST',
+  handler: httpAction(async (ctx, req) => {
+    if (!(await fromWorker(req))) return new Response('unauthorized', { status: 401 });
+    const b = (await req.json().catch(() => null)) as { id?: unknown; ok?: unknown; output?: unknown; error?: unknown } | null;
+    if (!b || typeof b.id !== 'string' || typeof b.ok !== 'boolean') return new Response('bad body', { status: 400 });
+    const output = JSON.stringify(b.output ?? null);
+    const result = await ctx.runMutation(internal.ai.complete, {
+      id: b.id, ok: b.ok, fromWorker: true,
+      output: output.length <= 100_000 ? output : 'null', // far past any real batch: counts as invalid
+      ...(typeof b.error === 'string' && { error: b.error }),
+    });
+    return Response.json({ result });
   }),
 });
 
