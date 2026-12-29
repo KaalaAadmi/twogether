@@ -17,7 +17,7 @@ import { useSetup } from '@/lib/setup';
 import { setKeyRenewer } from '@/lib/device';
 import { replayOutbox } from '@/lib/outbox';
 import { registerPush } from '@/lib/push';
-import { useLiveAccuracy, useLiveActivity } from '@/lib/live';
+import { resendLiveTokens, useLiveAccuracy, useLiveActivity } from '@/lib/live';
 import { clearWidget, toGlance, useWidgetSync } from '@/lib/widget';
 import { stopSharing } from '@/lib/teardown';
 import { startHeartbeat } from '@/tasks/heartbeat';
@@ -73,7 +73,7 @@ function Routes() {
   const live = useQuery(api.live.status, ready ? {} : 'skip');
   const setLiveTokens = useMutation(api.live.setTokens);
   useLiveAccuracy(!!live?.mine);
-  useLiveActivity(ready ? (live === undefined ? undefined : (live?.theirs ?? null)) : undefined, pair?.nickname ?? me?.partner?.name ?? 'Your partner', setLiveTokens);
+  useLiveActivity(ready ? (live === undefined ? undefined : (live?.theirs ?? null)) : undefined, pair?.nickname ?? me?.partner?.name ?? 'Your partner', setLiveTokens, ready);
 
   // While this phone may register itself, a key the server rejects is replaced (src/lib/rekey.ts).
   const register = useMutation(api.devices.register);
@@ -82,6 +82,7 @@ function Routes() {
     setKeyRenewer(async () => {
       const key = await register({ platform: Platform.OS === 'ios' ? 'ios' : 'android' });
       registerPush(setToken).catch(() => {}); // the new device row has no push token yet
+      resendLiveTokens(); // nor the Live Activity tokens
       return key;
     });
     return () => setKeyRenewer(null);
