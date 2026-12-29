@@ -34,6 +34,7 @@ Routes are gated in `src/app/_layout.tsx`; backend in `convex/users.ts`, `convex
     npx tsc --noEmit && npx expo lint
 
     for f in scripts/*.check.ts src/lib/*.check.ts; do node $f; done
+    (cd modules/ios-presence && swiftc ios/Rules.swift check.swift -o /tmp/presence-check && /tmp/presence-check)
 
 ## First run
 App lock test → pair → nickname → notifications → location (on iPhone "While Using", then straight away "Always") → places, milestones, calendar. `setupDone`, `lockOk` and the upload key sit in the Keychain, which survives deleting the app on iOS, so `src/lib/setup.ts` keeps an install marker in KV (wiped on uninstall). No marker and nothing else in KV = fresh install: those three items are deleted and first run starts over. A phone updating from an older build keeps its setup. Signing out clears all three.
@@ -47,11 +48,13 @@ Low power by design:
 | | Samsung (Android) | iPhone |
 |---|---|---|
 | Heartbeat | every 15 min (foreground service, Balanced) | `expo-background-task`, 15 min minimum; iOS decides when it really runs |
-| Moved | leaving the ~200 m stationary circle | the same circle, significant-location changes, and updates every 200 m while iOS has them running (they pause when still) |
+| Moved | leaving the ~200 m stationary circle | significant-location changes (~500 m), visit arrivals and departures, and leaving a ~200 m circle. No continuous updates |
 | "Update" from partner | high-priority data push | silent background push (no notification, no tap) |
 | Live sharing | every 5 to 10 s | every 5 to 10 s |
 
-- **One geofence task** (`src/tasks/regions.ts`) holds the saved places and the stationary circle: on iOS, re-registering any geofence task clears the regions of all of them.
+- **One geofence task** (`src/tasks/regions.ts`) holds the saved places (and on Android the stationary circle): on iOS, re-registering any geofence task clears every region in the app.
+- **iPhone normal mode is `modules/ios-presence`** (Swift): its own `CLLocationManager`, created at launch, that uploads by itself (`slc`, `visit-arrive`, `visit-depart`, `region-exit`), so it works when iOS relaunches the app in the background. It keeps its own copy of the upload key, the newest 200 unsent points and the last 50 events (no coordinates) for Background health. Its circle is re-armed after every geofence registration (saved places are capped at 19). `expo-location` continuous updates run only during live sharing, which is also the only time the blue indicator shows. Foreground, background-task and "Update" fixes still use `expo-location`'s one-shot `getCurrentPositionAsync`.
+- **Limits on iPhone:** a force-quit app gets nothing until it is opened. iOS decides how often significant changes and visits fire, and visits can arrive minutes late. There are reports that newer iOS versions don't always relaunch an app the system ended. With only "While Using", nothing happens in the background.
 - **Bump `CONFIG_VERSION`** in `src/tasks/location.ts` whenever the tracking options change, so installed phones pick them up.
 - **Update** (`convex/refresh.ts`): 30 s gap, 20 an hour. The asker sees "Asking…", "Updated just now", or after 60 s "No answer". The partner can opt in (Settings → Notifications → Ask me to share, off by default) to get a tappable notification after 45 s of silence.
 - **Apple throttles silent pushes.** Its guidance is no more than two or three an hour, and it never delivers them to a force-quit app. Expect some iPhone "Update" taps to go unanswered, especially in Low Power Mode.
@@ -120,7 +123,7 @@ Long-press the "TwoGether" logo on Home (1.5 s), then biometrics every time. `sr
 Not yet: an offline guarantee check on device.
 
 ## Battery & background health
-`src/components/BackgroundHealth.tsx`, shown as the last first-run step on Android and at Settings → Battery & background (`src/app/background.tsx`). Checks background location and `Battery.isBatteryOptimizationEnabledAsync()` live, re-checking when you return from system Settings; "Never sleeping apps" has no API, so she ticks "I’ve added it". The status banner uses this phone's latest upload age; under it, "Last try …" says what happened to the last upload from this phone.
+`src/components/BackgroundHealth.tsx`, shown as the last first-run step on Android and at Settings → Battery & background (`src/app/background.tsx`). On iPhone it also shows which low-power services are running, the last move update and the recent location events. Checks background location and `Battery.isBatteryOptimizationEnabledAsync()` live, re-checking when you return from system Settings; "Never sleeping apps" has no API, so she ticks "I’ve added it". The status banner uses this phone's latest upload age; under it, "Last try …" says what happened to the last upload from this phone.
 
 ## Mockup match (Home, Settings, Map)
 - Shared kit in `src/components/ui.tsx`: `Button Banner Label Group Row Card Cap Fresh MiniMap Avatar Logo Slider FirstRun CodeBoxes`. Use these, not ad-hoc pills.
@@ -166,7 +169,7 @@ Her Samsung: Settings › **Period sharing** → Dates only, or Dates and flow. 
 9. Bedtime stories: open a library story, change the text size, close and reopen (size kept), tap **Mark as read**. Tap **Record this story**, read for a minute, preview, save: the other phone gets a push and a play bar. Record it again: it asks before replacing. Lock the phone while it plays.
 
 ## Test the low-power location (two real phones)
-Rebuild both dev clients first (new native module `expo-background-task`).
+Rebuild both dev clients first (new native modules).
 
 1. iPhone locked in a pocket, Samsung taps **Update** → a fresh iPhone fix within about 30 s, and no notification on the iPhone.
 2. The reverse, with the Samsung's screen off for 10+ minutes (Doze).
@@ -174,7 +177,13 @@ Rebuild both dev clients first (new native module `expo-background-task`).
 4. Leave both phones still for 2 hours. Android should check in every 15 min; the iPhone as often as iOS allows. Write down the times (Settings → Battery & background shows the gaps).
 5. After 24 h, note TwoGether's share in Settings → Battery on each phone.
 
-If step 5 is still high on the iPhone after two days, the next step is a small Swift module using only significant-change and visit monitoring (spec Part 1, item 12).
+### iPhone low-power module
+**In Xcode, without going out:** run the app on the iPhone from `ios/TwoGether.xcworkspace`, background it, lock the screen, then Debug → Simulate Location → Add GPX File → `modules/ios-presence/walk.gpx` (3 km walk). Background health should then list `region-exit` and `slc` events marked "sent".
+
+**In the field:**
+1. Leave the phone still for 2 h: no blue arrow, and only occasional events.
+2. Walk or drive 2 km with the app closed (not force-quit): the partner sees new positions.
+3. After 24 h, note TwoGether's share in iPhone Settings → Battery.
 
 ## Later: iOS Location Push Service Extension
 Apple's own way to fetch a location by push with no interaction, even when the app isn't running. It needs the `com.apple.developer.location.push` entitlement, which only Apple can grant, so the extension target is **not** added (signing would fail). When it arrives: the app registers with `CLLocationManager.startMonitoringLocationPushes` and sends that separate token to Convex; `convex/push.ts refreshPing` then sends iOS an APNs request with `apns-push-type: location` and topic `com.kaalaaadmi.twogether.location-query` directly to that token (as `convex/apns.ts` does for Live Activities), not through Expo Push.
