@@ -96,11 +96,12 @@ final class Presence: NSObject, CLLocationManagerDelegate {
 
   func holdStill(lat: Double, lng: Double, accuracyM: Double, speed: Double = -1) {
     guard enabled else { return }
-    let radius = max(Rules.radius(speed: speed), accuracyM).rounded() // never smaller than the fix's own error
-    let previous = UserDefaults.standard.array(forKey: centreKey) as? [Double]
-    if previous?.last != radius { note("circle", status: "resized", radius: radius) }
-    UserDefaults.standard.set([lat, lng, radius], forKey: centreKey)
+    UserDefaults.standard.set([lat, lng, radius(speed: speed, accuracyM: accuracyM)], forKey: centreKey)
     rearm()
+  }
+
+  private func radius(speed: Double, accuracyM: Double) -> Double {
+    max(Rules.radius(speed: speed), accuracyM).rounded() // never smaller than the fix's own error
   }
 
   /// expo-location stops every region in the app when it re-registers its geofences, so JS calls this after each time.
@@ -202,16 +203,17 @@ final class Presence: NSObject, CLLocationManagerDelegate {
         continue
       }
       let recent = -location.timestamp.timeIntervalSinceNow < 15 * 60
+      let circle = recent ? radius(speed: location.speed, accuracyM: location.horizontalAccuracy) : nil
       // Not queued, and newestRecordedAt is left alone so an slc sharing this fix is still sent.
       if Rules.throttled(trigger: job.trigger, now: Date().timeIntervalSince1970 * 1000, lastUpload: uploadedAt) {
         if recent { newest = location }
-        note(job.trigger, status: "re-centred, not sent")
+        note(job.trigger, status: "re-centred, not sent", radius: circle)
         continue
       }
       newestRecordedAt = max(newestRecordedAt, point.recordedAt)
       Files.write("queue.json", Rules.capped(queue() + [point])) // on disk before the network, in case iOS suspends us
       for i in requests.indices where requests[i].job == job.id { requests[i].recordedAt = point.recordedAt }
-      note(job.trigger, at: point.recordedAt, accuracy: point.accuracyM, status: "queued")
+      note(job.trigger, at: point.recordedAt, accuracy: point.accuracyM, status: "queued", radius: circle)
       if recent { newest = location }
     }
     if let newest { holdStill(lat: newest.coordinate.latitude, lng: newest.coordinate.longitude, accuracyM: newest.horizontalAccuracy, speed: newest.speed) }
@@ -317,7 +319,7 @@ final class Presence: NSObject, CLLocationManagerDelegate {
 
   private func note(_ kind: String, at: Double? = nil, accuracy: Double? = nil, status: String, radius: Double? = nil) {
     var log: [LogEntry] = Files.read("log.json") ?? []
-    if ["no new position", "re-centred, not sent"].contains(status), log.last?.status == status { return } // iOS repeats itself; keep the log readable
+    if status == "no new position", log.last?.status == status { return } // iOS repeats itself; keep the log readable
     log.append(LogEntry(at: at ?? (Date().timeIntervalSince1970 * 1000).rounded(), kind: kind, accuracyM: accuracy, status: status, radiusM: radius))
     Files.write("log.json", Array(log.suffix(50)))
   }
