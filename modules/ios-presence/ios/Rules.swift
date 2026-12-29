@@ -1,0 +1,35 @@
+// The pure parts (no iOS frameworks): checked on a Mac by ../check.swift.
+import Foundation
+
+/// One upload point, in the JSON the /location endpoint reads. Missing values are left out.
+struct Point: Codable, Equatable {
+  var lat: Double
+  var lng: Double
+  var accuracyM: Double
+  var recordedAt: Double // ms
+  var battery: Int?
+  var charging: Bool?
+  var trigger: String
+  var arrivedAt: Double?
+  var departedAt: Double?
+}
+
+enum Rules {
+  static let queueMax = 200 // the server takes at most 200 points per request
+
+  static func capped(_ queue: [Point]) -> [Point] {
+    Array(queue.sorted { $0.recordedAt < $1.recordedAt }.suffix(queueMax))
+  }
+
+  /// Same rules as the JS queue: keep when offline (nil), on 5xx and on a rejected key; anything else is final.
+  static func keep(status: Int?) -> Bool {
+    guard let status else { return true }
+    return status >= 500 || status == 401
+  }
+
+  /// CoreLocation marks an unknown visit time with distantPast / distantFuture: never send those.
+  static func visit(arrival: Date, departure: Date) -> (trigger: String, arrivedAt: Double?, departedAt: Double?) {
+    let ms = { (d: Date) -> Double? in d == .distantPast || d == .distantFuture ? nil : (d.timeIntervalSince1970 * 1000).rounded() }
+    return departure == .distantFuture ? ("visit-arrive", ms(arrival), nil) : ("visit-depart", ms(arrival), ms(departure))
+  }
+}
