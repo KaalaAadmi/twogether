@@ -2,7 +2,7 @@ import { useAuth } from '@clerk/expo';
 import { api } from '@convex/_generated/api';
 import { useMutation, useQuery } from 'convex/react';
 import { router } from 'expo-router';
-import { Alert, Pressable, ScrollView, Switch, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 
 import { DevPanel } from '@/components/DevPanel';
 import { Avatar, Card, Chev, Group, Label, Row } from '@/components/ui';
@@ -19,6 +19,7 @@ const MODES: [AppearanceMode, string][] = [['system', 'System'], ['light', 'Ligh
 export default function Settings() {
   const me = useQuery(api.users.me);
   const places = useQuery(api.places.mine);
+  const pushOk = useQuery(api.push.registered, { platform: Platform.OS === 'ios' ? 'ios' : 'android' });
   const setReal = useMutation(api.pairing.setRealName);
   const { mode, set } = useAppearance();
   const grace = useLock((s) => s.grace);
@@ -56,6 +57,7 @@ export default function Settings() {
       <Label>Privacy &amp; alerts</Label>
       <Group>
         <Row icon="lock" title="App lock" sub={GRACE[grace]} right={<Chev />} onPress={go('/lock-settings')} />
+        {pushOk === false && <Row icon="warn" title="Push notifications not set up on this phone" sub="Nudges, alerts and Update can’t arrive. Allow notifications, then restart TwoGether." onPress={() => Linking.openSettings()} />}
         <Row icon="bell" title="Notifications" sub="By type" right={<Chev />} onPress={go('/notifications')} />
         <Row icon="pin" title="My places" sub={places ? `${places.length} saved` : undefined} right={<Chev />} onPress={go('/places')} />
       </Group>

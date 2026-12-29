@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '@convex/_generated/api';
 import { useMutation, useQuery } from 'convex/react';
 
-import { addDays } from '@convex/rules';
+import { addDays, MOODS } from '@convex/rules';
 
 import { Avatar, Banner, Button, Cap, Card, Fresh, Logo, MiniMap } from '@/components/ui';
 import { useAskUpdate } from '@/components/AskUpdate';
@@ -74,10 +74,10 @@ function PartnerCard({ name }: { name: string }) {
           {data.distanceM === null ? '—' : `${f === 'stale' ? '≈ ' : ''}${distanceLabel(data.distanceM)}`}
         </Text>
         <Text className="pb-1.5 text-[13px] text-muted">{f === 'stale' ? 'last known' : 'away'}</Text>
-        {!!p.mood && f !== 'stale' && (
+        {!!data.mood && (
           <View className="ml-auto h-[30px] flex-row items-center gap-1.5 rounded-full border border-line bg-surf px-3">
             <Icon name="smile" size={15} color="ink" />
-            <Text className="text-[13px] font-semibold text-ink">{p.mood}</Text>
+            <Text className="text-[13px] font-semibold text-ink">{data.mood}</Text>
           </View>
         )}
       </View>
@@ -229,6 +229,28 @@ function EventCard() {
   );
 }
 
+function MoodPicker({ mine }: { mine: string | undefined }) {
+  const set = useMutation(api.users.setMood);
+  const [toast, toastNode] = useToast(2600);
+  const pick = (mood: string | null) => set({ mood }).catch(() => toast('Couldn’t save. Check your connection'));
+  return (
+    <Card className="gap-2">
+      <Cap>Your mood</Cap>
+      <View accessibilityRole="radiogroup" className="flex-row items-center justify-between">
+        {MOODS.map((m) => (
+          <Pressable key={m} accessibilityRole="radio" accessibilityLabel={`Mood ${m}`} accessibilityState={{ selected: mine === m }} onPress={() => pick(m)} className={`size-11 items-center justify-center rounded-full ${mine === m ? 'border-[1.5px] border-ink bg-soft' : ''}`}>
+            <Text className="text-[22px]">{m}</Text>
+          </Pressable>
+        ))}
+        <Pressable accessibilityRole="button" accessibilityLabel="Clear mood" disabled={!mine} onPress={() => pick(null)} className={`size-11 items-center justify-center ${mine ? '' : 'opacity-30'}`}>
+          <Icon name="x" size={18} color="muted" />
+        </Pressable>
+      </View>
+      {toastNode}
+    </Card>
+  );
+}
+
 function TipCard() {
   const t = useQuery(api.tips.today);
   if (!t?.tip) return null;
@@ -290,6 +312,7 @@ export default function Home() {
       <PartnerCard name={name} />
       {stale && <StaleHelp name={name} lastAt={pair.partner!.recordedAt} />}
       <NudgeButton name={name} />
+      <MoodPicker mine={me?.user.mood} />
       <MetCard />
       <EventCard />
       <TipCard />

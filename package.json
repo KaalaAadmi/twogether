@@ -3,7 +3,6 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
-    "@clerk/clerk-expo": "^2.20.1",
     "@clerk/expo": "^4.15.1",
     "@expo/ui": "~58.0.28",
     "@expo/vector-icons": "^15.0.2",

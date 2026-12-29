@@ -1,5 +1,6 @@
 import { v } from 'convex/values';
 import { mutation, query, type QueryCtx } from './_generated/server';
+import { MOODS } from './rules';
 
 export async function currentUser(ctx: QueryCtx) {
   const identity = await ctx.auth.getUserIdentity();
@@ -38,6 +39,16 @@ export const ensure = mutation({
       timezone: 'Europe/Dublin',
       createdAt: Date.now(),
     });
+  },
+});
+
+// The mood shown to my partner; null clears it.
+export const setMood = mutation({
+  args: { mood: v.union(v.string(), v.null()) },
+  handler: async (ctx, { mood }) => {
+    const user = await requireUser(ctx);
+    if (mood !== null && !MOODS.includes(mood)) throw new Error('Pick one of the moods');
+    await ctx.db.patch(user._id, { mood: mood ?? undefined });
   },
 });
 

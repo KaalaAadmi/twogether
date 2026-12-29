@@ -26,6 +26,9 @@ export function cleanNickname(s: string): string | null {
   return n >= 1 && n <= 20 ? t : null;
 }
 
+// ---------- mood ----------
+export const MOODS = ['😊', '🥰', '😴', '😮‍💨', '🤒', '🎉'];
+
 // ---------- device upload key ----------
 export const newUploadKey = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, '0')).join('');

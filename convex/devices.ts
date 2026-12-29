@@ -96,17 +96,17 @@ export const placeEvent = internalMutation({
   },
 });
 
-// Deletes raw points older than 48 h (PRD). Scheduled in crons.ts.
+// Deletes raw points older than 48 h (PRD). Scheduled in crons.ts; a full batch schedules the next one.
 export const pruneOldPoints = internalMutation({
   args: {},
-  handler: async (ctx) => {
+  handler: async (ctx): Promise<number> => {
     const cutoff = Date.now() - 48 * 60 * 60_000;
-    const old = await ctx.db.query('locationPoints').filter((q) => q.lt(q.field('recordedAt'), cutoff)).take(500);
+    const old = await ctx.db.query('locationPoints').withIndex('by_time', (q) => q.lt('recordedAt', cutoff)).take(500);
     for (const p of old) await ctx.db.delete(p._id);
+    if (old.length === 500) await ctx.scheduler.runAfter(0, internal.devices.pruneOldPoints);
     return old.length;
   },
 });
-
 
 // What the iOS lock-screen widget shows, handed back to the phone that just uploaded. Same data the Map tab already shows:
 // the partner's distance, how old their fix is, and the saved place of theirs they are in.

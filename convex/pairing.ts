@@ -121,6 +121,7 @@ export const unpair = mutation({
       const loc = await ctx.db.query('latestLocations').withIndex('by_user', (q) => q.eq('userId', m.userId)).unique();
       if (loc) await ctx.db.delete(loc._id);
       await ctx.db.delete(m._id);
+      await ctx.db.patch(m.userId, { mood: undefined });
       for (const r of await ctx.db.query('refreshRequests').withIndex('by_from_time', (q) => q.eq('fromId', m.userId)).take(100)) await ctx.db.delete(r._id);
     }
     // Stops Google syncing for this couple; the channel just expires on Google's side.

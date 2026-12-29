@@ -1,7 +1,7 @@
 import { v } from 'convex/values';
 import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { internalAction, internalMutation, internalQuery, mutation, type MutationCtx, type QueryCtx } from './_generated/server';
+import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { haversineM, liveCard, shouldPing } from './rules';
 import { memberOf, requireUser } from './users';
 
@@ -13,6 +13,16 @@ export const setToken = mutation({
     const user = await requireUser(ctx);
     const d = (await ctx.db.query('devices').withIndex('by_user', (q) => q.eq('userId', user._id)).collect()).find((d) => d.platform === platform);
     if (d) await ctx.db.patch(d._id, { expoPushToken: token });
+  },
+});
+
+/** Whether the server holds a push token for this phone (Settings shows a warning when it doesn't). */
+export const registered = query({
+  args: { platform: v.union(v.literal('ios'), v.literal('android')) },
+  handler: async (ctx, { platform }) => {
+    const user = await requireUser(ctx);
+    const ds = await ctx.db.query('devices').withIndex('by_user', (q) => q.eq('userId', user._id)).take(5);
+    return ds.some((d) => d.platform === platform && !!d.expoPushToken);
   },
 });
 

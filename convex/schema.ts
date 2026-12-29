@@ -7,6 +7,7 @@ export default defineSchema({
   users: defineTable({
     clerkId: v.string(), name: v.string(), email: v.string(),
     avatarKey: v.optional(v.string()), timezone: v.string(), createdAt: v.number(),
+    mood: v.optional(v.string()),                  // on the user, not the location row, which every upload replaces
   }).index("by_clerk", ["clerkId"]),
 
   couples: defineTable({
@@ -69,7 +70,7 @@ export default defineSchema({
   locationPoints: defineTable({                    // deleted after 48 h by a cron
     userId: v.id("users"), lat: v.number(), lng: v.number(),
     accuracyM: v.number(), recordedAt: v.number(),
-  }).index("by_user_time", ["userId", "recordedAt"]),
+  }).index("by_user_time", ["userId", "recordedAt"]).index("by_time", ["recordedAt"]),
 
   // "Update" taps: rate limit (rows over an hour old are deleted on the next tap) and whether the other phone answered.
   refreshRequests: defineTable({

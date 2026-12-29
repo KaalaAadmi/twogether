@@ -99,7 +99,13 @@ Event times use the native date/time pickers (`@react-native-community/datetimep
 7. Sign-in goes straight to Google (`useSSO`, redirect URLs `twogether://sso-callback` and `twogether://calendar-callback` are registered in Clerk). It uses an ephemeral browser session, which should skip iOS's "wants to use ...accounts.dev" prompt (untested; if it still appears, a production Clerk instance on your own domain is the only other fix). Side effect: you pick your Google account each time you sign in.
 
 ## Needed before pushes arrive
-Run `eas init` in `twogether/` (adds `extra.eas.projectId`), then rebuild. iOS also needs an APNs key and Android an FCM key uploaded to EAS (`eas credentials`). Without them nudges and arrive/leave alerts save but nothing is delivered.
+Settings shows **Push notifications not set up on this phone** while the server holds no push token for it. To fix:
+
+1. `extra.eas.projectId` is in `app.json` (from `eas init`). `eas.json` isn't there yet: run `eas build:configure`.
+2. `eas credentials` → iOS → upload an APNs key; Android → upload the FCM V1 service-account key.
+3. Rebuild both dev clients, allow notifications, and restart the app.
+
+Without these, nudges, alerts and Update save on the server but nothing is delivered.
 
 ## DEV ONLY - remove before release
 `convex/dev.ts`, `src/components/DevPanel.tsx`, its two `<DevPanel />` usages (`pair.tsx`, `settings.tsx`) and the Convex env var `ALLOW_DEV_PAIR`. Lets one phone pair with a fake partner, place her 50 m / 2 km / 20 km away, run the met check and push to yourself.

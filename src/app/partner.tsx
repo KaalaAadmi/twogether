@@ -53,7 +53,7 @@ export default function Partner() {
               <Group>
                 <Row icon="pin" title={p.placeName ?? 'Not at a saved place'} sub={p.stillSince && now - p.stillSince >= 10 * 60_000 ? `Here since ${clockSince(p.stillSince, now)}` : undefined} />
                 <Row icon="batt" title="Battery" sub={p.charging ? 'Charging' : 'Not charging'} right={p.battery !== undefined ? <Text className="text-sm text-muted">{p.battery}%</Text> : undefined} />
-                {!!p.mood && <Row icon="smile" title="Mood" sub="They set this" right={<Text className="text-sm text-muted">{p.mood}</Text>} />}
+                {!!pair.mood && <Row icon="smile" title="Mood" sub="They set this" right={<Text className="text-sm text-muted">{pair.mood}</Text>} />}
                 <Row icon="clock" title="Last 3 updates" sub={detail?.recent.length ? detail.recent.map((t) => mins(now - t)).join(' · ') : 'None yet'} />
               </Group>
             </View>
