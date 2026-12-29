@@ -1,5 +1,6 @@
 // Local run of the AI box path: real backend functions, the real worker, a fake model server. Enqueue to saved row.
-// Needs a LOCAL Convex backend (never run against a shared one; it creates and unpairs test couples). In a spare clone:
+// Needs a LOCAL Convex backend (never run against a shared one; it creates and unpairs test couples) with no other
+// couples in it. In a spare clone:
 //   CONVEX_AGENT_MODE=anonymous npx convex dev                  (leave running)
 //   npx convex env set CLERK_JWT_ISSUER_DOMAIN https://example.clerk.accounts.dev
 //   npx convex env set AI_WORKER_SECRET local-secret
@@ -11,8 +12,8 @@ import { createServer } from 'node:http';
 import { ConvexHttpClient } from 'convex/browser';
 import { api, internal } from '../convex/_generated/api.js';
 
-const URL_ = 'http://127.0.0.1:3210', SITE = 'http://127.0.0.1:3211', SECRET = 'local-secret';
-const { adminKey } = JSON.parse(readFileSync('.convex/local/default/config.json', 'utf8'));
+const { adminKey, ports } = JSON.parse(readFileSync('.convex/local/default/config.json', 'utf8'));
+const URL_ = `http://127.0.0.1:${ports.cloud}`, SITE = `http://127.0.0.1:${ports.site}`, SECRET = 'local-secret';
 const run = Date.now();
 const as = (name) => {
   const c = new ConvexHttpClient(URL_);
@@ -49,7 +50,13 @@ const REPLIES = {
   dares: { items: [{ title: 'Candle hour', description: 'No phones for an hour.', context: 'together' }] },
   positions: { items: [{ title: 'Lazy Sunday', description: 'Side by side, with a pillow.', difficulty: 1, tags: ['slow'] }] },
 };
+let modelDown = true, modelChecks = 0;
 const model = createServer(async (req, res) => {
+  if (req.method === 'GET') { // the worker's "is the model up?"
+    modelChecks++;
+    res.statusCode = modelDown ? 503 : 200;
+    return res.end('{}');
+  }
   let raw = '';
   for await (const c of req) raw += c;
   const prompt = JSON.parse(raw).messages[0].content;
@@ -85,6 +92,13 @@ const worker = spawn('node', ['tools/ai-worker/worker.mjs'], {
   stdio: ['ignore', 'inherit', 'inherit'],
 });
 try {
+  await until('the worker finds the model down', () => modelChecks > 0);
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.equal((await ada.query(api.stories.writing, {})).status, 'queued');
+  assert.ok((await Promise.all(['spicyTips', 'dares', 'positions'].map((kind) => ada.query(api.naughty.asked, { kind })))).every((a) => a.pending));
+  assert.equal(prompts.length, 0);
+  step('model down: nothing claimed');
+  modelDown = false; // the worker is in its 15 s backoff
   await until('all jobs done', async () =>
     (await ada.query(api.stories.writing, {})).status === 'done' &&
     !(await Promise.all(['spicyTips', 'dares', 'positions'].map((kind) => ada.query(api.naughty.asked, { kind })))).some((a) => a.pending));
@@ -153,5 +167,6 @@ step('invalid output: three attempts, then failed');
 await ada.mutation(api.pairing.unpair, {});
 await until('purge', async () => (await (await post('/ai/result', { id: late.id, ok: true, output: REPLIES.dares })).json()).result === 'ignored');
 step('a result after unpair is dropped');
+await cy.mutation(api.pairing.unpair, {}); // leave no active couple: the next run's daily top-up would queue for it
 model.close();
 console.log('local run ok');

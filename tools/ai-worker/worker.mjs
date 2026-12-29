@@ -43,6 +43,12 @@ async function runModel(prompt) {
   return json((await res.json()).choices?.[0]?.message?.content ?? '');
 }
 
+// Claiming with the model down would use up every job's three attempts in seconds, so look before asking.
+async function modelUp() {
+  const res = await fetch(`${LLM_BASE_URL.replace(/\/$/, '')}/models`, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+  if (!res?.ok) throw new Error(`model server ${res ? `said ${res.status}` : 'is not answering'}`);
+}
+
 // The work is done by now, so try hard to deliver it rather than let the job time out and run again.
 async function report(body) {
   for (let i = 1; ; i++) {
@@ -61,6 +67,7 @@ log(`polling ${CONVEX_SITE_URL} for ${LLM_MODEL}`);
 let empty = 0, backoff = 0, connected = false;
 for (;;) {
   try {
+    await modelUp();
     const res = await convex('/ai/next');
     if (res.status !== 204 && !res.ok) throw new Error(`Convex said ${res.status}${res.status === 401 ? ' (check AI_WORKER_SECRET)' : ''}`);
     if (!connected) log('connected');
@@ -82,6 +89,7 @@ for (;;) {
       log('model failed:', body.error);
     }
     log('job', job.id, await report(body));
+    if (!body.ok) await sleep(POLL_MS); // a wrong model name or a crash mid-run: don't spin through the queue
   } catch (e) {
     connected = false;
     backoff = Math.min(backoff * 2 || POLL_MS, MAX_BACKOFF_MS);

@@ -212,7 +212,7 @@ export const generate = mutation({
 });
 
 // The fallback. LLM_MODEL overrides the default model.
-// shortcut: Gemini only, one attempt. If it fails the job stays queued for the box.
+// shortcut: Gemini only, one attempt. If it fails the job is failed and the app offers another try.
 export const cloudWrite = internalAction({
   args: { id: v.id('aiJobs') },
   handler: async (ctx, { id }): Promise<void> => {

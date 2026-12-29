@@ -30,5 +30,7 @@ For Ollama on the host outside compose, it has to listen beyond its own loopback
 - `Convex said 401` means the two secrets differ. `Convex said 404` usually means `CONVEX_SITE_URL` is the
   `.convex.cloud` address, or this branch isn't deployed.
 
+While the model server isn't answering (`GET /models`), the worker claims nothing, so jobs wait and the app shows the box as offline.
+
 A job that ends `rejected` had a reply that failed the server's checks. It is retried, three attempts in all.
 The logs never contain prompts or replies.

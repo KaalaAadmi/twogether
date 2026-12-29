@@ -4,7 +4,7 @@ import { v } from 'convex/values';
 import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
 import { internalMutation, query, type MutationCtx } from './_generated/server';
-import { afterFailure, cloudFallbackDue, isStale, naughtyPrompt, parseStoryJson, STALE_MS } from './aiRules';
+import { afterFailure, cloudFallbackDue, isStale, MAX_ATTEMPTS, naughtyPrompt, parseStoryJson, STALE_MS } from './aiRules';
 import { refill, saveAi } from './naughty';
 import { readSeconds, storyPrompt } from './rules';
 import { requireUser } from './users';
@@ -30,8 +30,8 @@ async function fail(ctx: MutationCtx, job: Doc<'aiJobs'>, error: string) {
 }
 
 // Marks a job running, and books its own timeout: it must come back even if the box never calls again.
-async function start(ctx: MutationCtx, job: Doc<'aiJobs'>) {
-  await ctx.db.patch(job._id, { status: 'running', attempts: job.attempts + 1, startedAt: Date.now() });
+async function start(ctx: MutationCtx, job: Doc<'aiJobs'>, attempts = job.attempts + 1) {
+  await ctx.db.patch(job._id, { status: 'running', attempts, startedAt: Date.now() });
   await ctx.scheduler.runAfter(STALE_MS, internal.ai.expire, { id: job._id });
 }
 
@@ -66,7 +66,8 @@ export const claimForCloud = internalMutation({
   handler: async (ctx, { id, hasKey }): Promise<Doc<'aiJobs'>['input'] | null> => {
     const job = await ctx.db.get(id);
     if (!job || !cloudFallbackDue(job, Date.now(), hasKey) || !(await coupleActive(ctx, job.coupleId))) return null;
-    await start(ctx, job);
+    // The cloud gets one go and it is the last: if it fails, the app must say so, not wait on a box that may never come.
+    await start(ctx, job, MAX_ATTEMPTS);
     return job.input;
   },
 });

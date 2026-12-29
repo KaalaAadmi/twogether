@@ -121,7 +121,7 @@ Six pastels (`NOTE_COLORS` in `convex/rules.ts`), set from a swatch row (`NoteCo
 Bedtime stories and new naughty cards are written by a model on your own box. The box **pulls** jobs, so it needs no open port: `tools/ai-worker/` polls `POST /ai/next` and posts to `POST /ai/result` (`convex/http.ts`, `Authorization: Bearer $AI_WORKER_SECRET`). Queue in `convex/ai.ts` (`aiJobs`), prompts and checks in `convex/aiRules.ts`, checked by `scripts/ai.check.ts`.
 
 - A job left running 10 minutes goes back in the queue; after 3 failed attempts it is `failed`. Offline box: jobs wait.
-- **Stories** only: with `LLM_API_KEY` set, Gemini writes one no worker has claimed within 2 minutes. Naughty jobs never leave the box.
+- **Stories** only: with `LLM_API_KEY` set, Gemini writes one no worker has claimed within 2 minutes (one attempt; if that fails, the app says so). Naughty jobs never leave the box.
 - **Naughty cards:** topped up daily (04:00 UTC) while a pool has under 60 unseen, plus *Ask for new ones* (once a day per kind). Saved in the same tables as the built-in ones, marked `source: 'ai'`, seen only by that couple, deleted on unpair. *Not for us* (tips: *Skip*) hides one for you and tells the next prompt to avoid its like.
 - Naughty prompts contain card text only (liked / skipped), never names, places or tips you typed. Story prompts do contain names and recent memory titles with their places, as before.
 - The content rules are in the prompt and in a word list that drops bad items; a word list is not a moderator.
