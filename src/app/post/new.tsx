@@ -49,9 +49,13 @@ export default function NewPost() {
     new Promise<string>((resolve, reject) => {
       if (!pad.current) return reject(new Error('Draw something first'));
       pad.current.toDataURL((b64) => {
-        const f = new File(Paths.cache, `doodle-${Date.now()}.png`);
-        f.write(b64, { encoding: 'base64' });
-        resolve(f.uri);
+        try {
+          const f = new File(Paths.cache, `doodle-${Date.now()}.png`);
+          f.writeSync(b64, { encoding: 'base64' }); // `write` is async: the upload could read a half-written file
+          resolve(f.uri);
+        } catch (e) {
+          reject(e);
+        }
       }, { width: 800, height: 800 });
     });
 

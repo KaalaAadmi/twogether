@@ -5,9 +5,10 @@ import { tokenCache } from '@clerk/expo/token-cache';
 import { api } from '@convex/_generated/api';
 import { ConvexReactClient, useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { ConvexProviderWithClerk } from 'convex/react-clerk';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import * as Linking from 'expo-linking';
+import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, useColorScheme, View } from 'react-native';
 
 import { LockGate } from '@/lib/lock';
@@ -15,7 +16,7 @@ import { useSetup } from '@/lib/setup';
 import { replayOutbox } from '@/lib/outbox';
 import { registerPush } from '@/lib/push';
 import { useLiveAccuracy, useLiveActivity } from '@/lib/live';
-import { toGlance, useWidgetSync } from '@/lib/widget';
+import { clearWidget, toGlance, useWidgetSync } from '@/lib/widget';
 import { stopSharing } from '@/lib/teardown';
 import { startHeartbeat } from '@/tasks/heartbeat';
 import { startTracking } from '@/tasks/location';
@@ -25,6 +26,32 @@ import { palette, people, ThemeVars } from '@/lib/theme';
 
 const convex = new ConvexReactClient(process.env.EXPO_PUBLIC_CONVEX_URL!);
 const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY!;
+
+// A widget tap opens twogether://post/<id>. While locked or loading that route is closed and the router drops the link, so keep it.
+function useOpenPostAfterUnlock(open: boolean) {
+  const [waiting, setWaiting] = useState<{ id: string }>(); // an object, so the same post tapped again counts
+  const opened = useRef<object>(undefined);
+  const openNow = useRef(open);
+  useEffect(() => {
+    openNow.current = open;
+  });
+  useEffect(() => {
+    const take = (url: string | null) => {
+      const id = url?.match(/\/\/post\/(\w+)/)?.[1];
+      if (id) setWaiting({ id });
+    };
+    Linking.getInitialURL().then(take, () => {});
+    const sub = Linking.addEventListener('url', (e) => {
+      if (!openNow.current) take(e.url);
+    });
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    if (!open || !waiting || opened.current === waiting) return;
+    opened.current = waiting;
+    router.navigate({ pathname: '/post/[id]', params: { id: waiting.id } }); // navigate, so it is not stacked twice
+  }, [open, waiting]);
+}
 
 function Routes() {
   const { isAuthenticated, isLoading } = useConvexAuth();
@@ -58,8 +85,12 @@ function Routes() {
   // The partner may have unpaired from their phone: stop reporting from this one too.
   const unpaired = !!me && !me.member;
   useEffect(() => {
-    if (unpaired) stopSharing();
+    if (!unpaired) return;
+    stopSharing();
+    clearWidget().catch(() => {}); // nothing of theirs stays on the home screen
   }, [unpaired]);
+
+  useOpenPostAfterUnlock(isAuthenticated && !!me?.member && setupDone && lockOk);
 
   // Keeps the watched regions equal to my saved places.
   useEffect(() => {

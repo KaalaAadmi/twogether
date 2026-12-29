@@ -17,7 +17,7 @@ export default function PostScreen() {
   if (post === null) return <Text className="p-5 text-muted">This post is no longer there.</Text>;
   const fail = (e: unknown) => Alert.alert("Couldn't save", msg(e));
   const del = () =>
-    Alert.alert('Delete this post?', 'It goes from their widget too.', [
+    Alert.alert('Delete this post?', 'Their widget drops it the next time they open the app.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => remove({ id: post._id as Id<'widgetPosts'> }).then(() => router.back(), fail) },
     ]);
