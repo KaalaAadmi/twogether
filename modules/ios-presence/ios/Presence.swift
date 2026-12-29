@@ -21,6 +21,7 @@ final class Presence: NSObject, CLLocationManagerDelegate {
   private var again = false
   private var requests: [(job: Int, recordedAt: Double?, done: (Bool) -> Void)] = [] // JS calls waiting for their upload
   private var lastJob = 0
+  private var newestRecordedAt = 0.0
   private var generation = 0 // bumped by stop(), so an upload still in flight writes nothing afterwards
   private var background = UIBackgroundTaskIdentifier.invalid
 
@@ -182,6 +183,8 @@ final class Presence: NSObject, CLLocationManagerDelegate {
         battery: level >= 0 ? Int((level * 100).rounded()) : nil,
         charging: state == .unknown ? nil : state != .unplugged,
         trigger: job.trigger, arrivedAt: job.arrivedAt, departedAt: job.departedAt)
+      if Rules.stale(trigger: job.trigger, recordedAt: point.recordedAt, newest: newestRecordedAt) { continue }
+      newestRecordedAt = max(newestRecordedAt, point.recordedAt)
       Files.write("queue.json", Rules.capped(queue() + [point])) // on disk before the network, in case iOS suspends us
       for i in requests.indices where requests[i].job == job.id { requests[i].recordedAt = point.recordedAt }
       note(job.trigger, at: point.recordedAt, accuracy: point.accuracyM, status: "queued")

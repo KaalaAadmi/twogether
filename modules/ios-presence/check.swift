@@ -10,6 +10,9 @@ import Foundation
     precondition(Rules.keep(status: nil) && Rules.keep(status: 500) && Rules.keep(status: 401), "offline, 5xx, bad key: keep")
     precondition(!Rules.keep(status: 200) && !Rules.keep(status: 400) && !Rules.keep(status: 404), "sent or unfixable: drop")
 
+    precondition(Rules.stale(trigger: "region-exit", recordedAt: 5, newest: 5) && Rules.stale(trigger: "slc", recordedAt: 4, newest: 5), "seen or older position")
+    precondition(!Rules.stale(trigger: "slc", recordedAt: 6, newest: 5) && !Rules.stale(trigger: "visit-arrive", recordedAt: 4, newest: 5) && !Rules.stale(trigger: "refresh", recordedAt: 5, newest: 5), "new position, visits and app requests are kept")
+
     let t = Date(timeIntervalSince1970: 1_700_000_000)
     let arrive = Rules.visit(arrival: t, departure: .distantFuture)
     precondition(arrive.trigger == "visit-arrive" && arrive.arrivedAt == 1_700_000_000_000 && arrive.departedAt == nil)

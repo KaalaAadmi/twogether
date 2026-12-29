@@ -21,6 +21,11 @@ enum Rules {
     Array(queue.sorted { $0.recordedAt < $1.recordedAt }.suffix(queueMax))
   }
 
+  /// iOS repeats region exits and hands back cached positions: a movement event needs a position newer than any already queued.
+  static func stale(trigger: String, recordedAt: Double, newest: Double) -> Bool {
+    (trigger == "slc" || trigger == "region-exit") && recordedAt <= newest
+  }
+
   /// Same rules as the JS queue: keep when offline (nil), on 5xx and on a rejected key; anything else is final.
   static func keep(status: Int?) -> Bool {
     guard let status else { return true }
