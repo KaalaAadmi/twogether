@@ -12,6 +12,7 @@ import { Icon } from '@/components/Icon';
 import { useToast } from '@/components/Toast';
 import { Banner, Button, Chev, CodeBoxes, FirstRun, H1, Sub } from '@/components/ui';
 import { useNow } from '@/lib/now';
+import { useSetup } from '@/lib/setup';
 import { people } from '@/lib/theme';
 
 type View_ = 'choose' | 'gen' | 'enter';
@@ -36,6 +37,7 @@ export default function Pair() {
   const create = useMutation(api.pairing.createInvite);
   const redeem = useMutation(api.pairing.redeemInvite);
   const { signOut } = useAuth();
+  const resetSetup = useSetup((x) => x.reset);
   const now = useNow(30_000);
   const [toast, toastNode] = useToast();
   const [view, setView] = useState<View_>('choose');
@@ -129,7 +131,7 @@ export default function Pair() {
       footer={
         <>
           {__DEV__ && <DevPanel />}
-          <Button kind="ghost" label="Sign out" onPress={() => signOut().catch(() => setMsg('Could not sign out.'))} />
+          <Button kind="ghost" label="Sign out" onPress={() => signOut().then(resetSetup).catch(() => setMsg('Could not sign out.'))} />
         </>
       }
     >

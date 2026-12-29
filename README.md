@@ -35,6 +35,9 @@ Routes are gated in `src/app/_layout.tsx`; backend in `convex/users.ts`, `convex
 
     for f in scripts/*.check.ts src/lib/*.check.ts; do node $f; done
 
+## First run
+App lock test → pair → nickname → notifications → location (on iPhone "While Using", then straight away "Always") → places, milestones, calendar. `setupDone`, `lockOk` and the upload key sit in the Keychain, which survives deleting the app on iOS, so `src/lib/setup.ts` keeps an install marker in KV (wiped on uninstall). No marker and nothing else in KV = fresh install: those three items are deleted and first run starts over. A phone updating from an older build keeps its setup. Signing out clears all three.
+
 ## Location (built, untested on device)
 First run after pairing: `src/app/setup.tsx` asks for the partner nickname, then notifications -> location -> Always, registers this phone (`convex/devices.ts`) and starts `src/tasks/location.ts`.
 The background task POSTs batches to `<convex site>/location` (`convex/http.ts`) with a per-device upload key (only its SHA-256 is stored; readable on a locked phone after first unlock). Raw points are pruned after 48 h by `convex/crons.ts`.
