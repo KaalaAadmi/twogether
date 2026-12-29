@@ -236,6 +236,11 @@ export default defineSchema({
   libraryStories: defineTable({ title: v.string(), text: v.string(), seconds: v.number(), order: v.number() }).index("by_order", ["order"]),
   storyReads: defineTable({ coupleId: v.id("couples"), ref: v.string(), count: v.number(), lastAt: v.number() }).index("by_couple_ref", ["coupleId", "ref"]),
 
+  storyRecordings: defineTable({                   // one per person per story; deleted on unpair
+    coupleId: v.id("couples"), storyRef: v.union(v.id("libraryStories"), v.id("stories")),
+    recordedBy: v.id("users"), audioKey: v.string(), durationMs: v.number(), createdAt: v.number(),
+  }).index("by_couple_story", ["coupleId", "storyRef"]),
+
   // ---------- wellbeing ----------
   cycleShares: defineTable({
     ownerId: v.id("users"), coupleId: v.id("couples"),

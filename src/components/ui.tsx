@@ -65,8 +65,8 @@ export function Group({ children }: { children: ReactNode }) {
   );
 }
 
-export function Row({ icon, tint, tintBg, title, sub, right, onPress, danger, label }: {
-  icon?: GlyphName; tint?: string; tintBg?: string; title: string; sub?: string; right?: ReactNode; onPress?: () => void; danger?: boolean; label?: string;
+export function Row({ icon, tint, tintBg, title, sub, below, right, onPress, danger, label }: {
+  icon?: GlyphName; tint?: string; tintBg?: string; title: string; sub?: string; below?: ReactNode; right?: ReactNode; onPress?: () => void; danger?: boolean; label?: string;
 }) {
   const body = (
     <View className="min-h-[54px] flex-row items-center gap-3 px-3.5 py-3">
@@ -78,6 +78,7 @@ export function Row({ icon, tint, tintBg, title, sub, right, onPress, danger, la
       <View className="min-w-0 flex-1">
         <Text className={`text-[15px] font-semibold ${danger ? 'text-alert' : 'text-ink'}`}>{title}</Text>
         {!!sub && <Text className="text-[12.5px] leading-[16px] text-muted">{sub}</Text>}
+        {below}
       </View>
       {right !== undefined && <View className="flex-row items-center gap-1.5">{right}</View>}
     </View>

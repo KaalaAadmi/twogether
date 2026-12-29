@@ -97,7 +97,7 @@ export const setRealName = mutation({
 });
 
 // One switch on Settings › Notifications. `key` is checked on the server so a bad client can't bloat the record.
-const PREFS = ['place', 'onway', 'nudge', 'outfit', 'comments', 'events', 'countdowns', 'memories', 'sharePrompt', 'posts'];
+const PREFS = ['place', 'onway', 'nudge', 'outfit', 'comments', 'events', 'countdowns', 'memories', 'sharePrompt', 'posts', 'recordings'];
 export const setPref = mutation({
   args: { key: v.string(), on: v.boolean() },
   handler: async (ctx, { key, on }) => {

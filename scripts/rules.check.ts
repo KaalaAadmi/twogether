@@ -1,6 +1,6 @@
 // Run: node scripts/rules.check.ts
 import assert from 'node:assert/strict';
-import { cleanNickname, haversineM, isRedeemable, newCode, normalizeCode, parsePoints, sha256Hex, splitLines, splitLink, validDate, cleanGoal, goalProgress, cleanEvent, rowFromGoogle, cleanMilestone, nextOccurrence, daysBetween, allDayBody, heatGrid, pinkShade, isNewPlace, cleanMemory, thumbKey, liveEndsAt, etaMin, arrived, LIVE_CAP_MS, liveCard, audioKeyOk, cleanStory, readSeconds, storyPrompt, parseStory, MAX_RECORD_S, mmss, countdownText, cleanPost, periodsFrom, cleanPeriods, predictPeriod } from '../convex/rules.ts';
+import { cleanNickname, haversineM, isRedeemable, newCode, normalizeCode, parsePoints, sha256Hex, splitLines, splitLink, validDate, cleanGoal, goalProgress, cleanEvent, rowFromGoogle, cleanMilestone, nextOccurrence, daysBetween, allDayBody, heatGrid, pinkShade, isNewPlace, cleanMemory, thumbKey, liveEndsAt, etaMin, arrived, LIVE_CAP_MS, liveCard, audioKeyOk, cleanDurationMs, readSeconds, storyPrompt, parseStory, MAX_RECORD_S, mmss, countdownText, cleanPost, periodsFrom, cleanPeriods, predictPeriod } from '../convex/rules.ts';
 
 // notes
 assert.deepEqual(splitLines(' milk \n\n  eggs\nabcdef', 3), ['mil', 'egg', 'abc']);
@@ -161,10 +161,10 @@ assert.equal(liveCard({ name: 'Bella', dest: 'Home', distanceM: 40, etaMin: 0, d
 const AU = '0123456789abcdef-0123456789abcdef-0123'.slice(0, 36);
 assert.ok(audioKeyOk('c1', `c1/${AU}.m4a`));
 assert.ok(!audioKeyOk('c1', `c2/${AU}.m4a`) && !audioKeyOk('c1', `c1/${AU}.jpg`) && !audioKeyOk('c1', `c1/../${AU}.m4a`));
-assert.deepEqual(cleanStory({ title: '  The Moon Fish ', seconds: 400.4 }), { title: 'The Moon Fish', seconds: 400 });
-assert.equal(cleanStory({ title: ' ', seconds: 5 }), 'Give it a title');
-assert.equal(cleanStory({ title: 'x', seconds: 0 }), 'Nothing recorded');
-assert.equal((cleanStory({ title: 'x', seconds: 99999 }) as { seconds: number }).seconds, MAX_RECORD_S);
+assert.equal(cleanDurationMs(400_400.6), 400_401);
+assert.equal(cleanDurationMs(999), null);
+assert.equal(cleanDurationMs(Number.NaN), null);
+assert.equal(cleanDurationMs(9e9), MAX_RECORD_S * 1000);
 assert.equal(readSeconds(Array(300).fill('w').join(' ')), 120);
 assert.ok(storyPrompt({ names: ['Arnav', 'Bella'], memories: ['Dublin canal'] }).includes('Arnav and Bella'));
 assert.deepEqual(parseStory(`# "The Canal Boat"\n\n${'calm words '.repeat(40)}`)?.title, 'The Canal Boat');

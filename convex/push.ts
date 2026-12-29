@@ -51,7 +51,7 @@ export const dropToken = internalMutation({
 });
 
 // Title for a push about `fromId`, as seen by `toId`: their nickname for them, or the real name if they asked for it.
-async function nameFor(ctx: QueryCtx, fromId: Id<'users'>, toId: Id<'users'>): Promise<string> {
+export async function nameFor(ctx: QueryCtx, fromId: Id<'users'>, toId: Id<'users'>): Promise<string> {
   const from = await ctx.db.get(fromId);
   const to = await memberOf(ctx, toId);
   if (!from) return 'Your partner';

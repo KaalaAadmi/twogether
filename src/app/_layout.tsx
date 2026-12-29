@@ -211,7 +211,7 @@ function Routes() {
         <Stack.Screen name="memory/[id]" options={{ headerShown: true, title: '' }} />
         <Stack.Screen name="stories" options={{ headerShown: true, title: 'Bedtime stories' }} />
         <Stack.Screen name="story/[id]" />
-        <Stack.Screen name="story/record" options={{ headerShown: true, title: 'Record a story' }} />
+        <Stack.Screen name="story/record" options={{ headerShown: true, title: 'Record this story' }} />
       </Stack.Protected>
       {/* Also opened from first run, so these only need a pairing, not a finished setup. */}
       <Stack.Protected guard={isAuthenticated && lockOk && paired}>

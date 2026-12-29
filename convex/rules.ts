@@ -438,18 +438,14 @@ export function liveCard(a: { name: string; dest: string; distanceM: number; eta
   };
 }
 
-// Bedtime stories. Recorded ones are `<coupleId>/<uuid>.m4a` in R2; AI ones are text, read aloud on the phone.
+// Bedtime stories are text to read; a recording of one is `<coupleId>/<uuid>.m4a` in R2.
 export const GEN_PER_DAY = 5;       // AI stories per couple per day: stops a stuck button from running up the LLM bill
 export const MAX_RECORD_S = 20 * 60;
 export const audioKeyOk = (coupleId: string, key: string) =>
   key.startsWith(`${coupleId}/`) && /^[0-9a-f-]{36}\.m4a$/.test(key.slice(coupleId.length + 1));
-export function cleanStory(a: { title: string; seconds: number }): { title: string; seconds: number } | string {
-  const title = a.title.trim().slice(0, 80);
-  if (!title) return 'Give it a title';
-  if (!Number.isFinite(a.seconds) || a.seconds < 1) return 'Nothing recorded';
-  return { title, seconds: Math.min(MAX_RECORD_S, Math.round(a.seconds)) };
-}
-/** Read-aloud length at a calm 150 words a minute. */
+/** A recording's length, capped; null when nothing usable was recorded. */
+export const cleanDurationMs = (ms: number) => (Number.isFinite(ms) && ms >= 1000 ? Math.min(MAX_RECORD_S * 1000, Math.round(ms)) : null);
+/** Reading-aloud time at a calm 150 words a minute. */
 export const readSeconds = (text: string) => Math.round((text.trim().split(/\s+/).length / 150) * 60);
 export function storyPrompt(a: { names: [string, string]; memories: string[] }) {
   const [x, y] = a.names;
