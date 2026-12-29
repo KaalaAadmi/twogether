@@ -3,6 +3,7 @@ import { useMutation, useQuery } from 'convex/react';
 import { useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 
+import { AskMore } from '@/components/AskMore';
 import { msg } from '@/lib/error';
 
 const FILTERS = [['together', 'Together'], ['apart', 'Apart']] as const;
@@ -10,6 +11,9 @@ const FILTERS = [['together', 'Together'], ['apart', 'Apart']] as const;
 export default function Dares() {
   const deck = useQuery(api.naughty.dares);
   const complete = useMutation(api.naughty.completeDare);
+  const skip = useMutation(api.naughty.skipDare);
+  const asked = useQuery(api.naughty.asked, { kind: 'dares' });
+  const ask = useMutation(api.naughty.askForMore);
   const [ctx, setCtx] = useState<'together' | 'apart'>('together');
   const [pick, setPick] = useState(() => Math.random());
   if (!deck) return null;
@@ -45,6 +49,12 @@ export default function Dares() {
       <Pressable accessibilityRole="button" onPress={() => setPick(Math.random())} className="min-h-12 items-center justify-center rounded-2xl bg-accent active:scale-[0.98]">
         <Text className="font-bold text-white">Draw another</Text>
       </Pressable>
+      {card?.ai && (
+        <Pressable accessibilityRole="button" onPress={() => skip({ id: card._id }).catch((e) => Alert.alert("Couldn't save", msg(e)))} className="min-h-11 items-center justify-center">
+          <Text className="font-semibold text-muted">Not for us</Text>
+        </Pressable>
+      )}
+      <AskMore state={asked} onAsk={() => ask({ kind: 'dares' }).catch((e) => Alert.alert("Couldn't ask", msg(e)))} />
     </View>
   );
 }
