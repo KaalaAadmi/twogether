@@ -8,11 +8,16 @@ import { memberOf, requireUser } from './users';
 
 const level = v.union(v.literal('dates'), v.literal('dates_flow'));
 
-async function who(ctx: QueryCtx) {
+// Queries answer null when unpaired (Home is still subscribed at the moment of unpairing); changes refuse.
+async function paired(ctx: QueryCtx) {
   const user = await requireUser(ctx);
   const member = await memberOf(ctx, user._id);
-  if (!member) throw new Error('Pair first');
-  return { userId: user._id, coupleId: member.coupleId };
+  return member ? { userId: user._id, coupleId: member.coupleId } : null;
+}
+async function who(ctx: QueryCtx) {
+  const w = await paired(ctx);
+  if (!w) throw new Error('Pair first');
+  return w;
 }
 const shareOf = (ctx: QueryCtx, ownerId: Id<'users'>) => ctx.db.query('cycleShares').withIndex('by_owner', (q) => q.eq('ownerId', ownerId)).unique();
 const recordsOf = (ctx: QueryCtx, ownerId: Id<'users'>) => ctx.db.query('cycleRecords').withIndex('by_owner_start', (q) => q.eq('ownerId', ownerId)).take(500);
@@ -24,7 +29,9 @@ async function clear(ctx: MutationCtx, ownerId: Id<'users'>) {
 export const mine = query({
   args: {},
   handler: async (ctx) => {
-    const { userId } = await who(ctx);
+    const w = await paired(ctx);
+    if (!w) return null;
+    const { userId } = w;
     const s = await shareOf(ctx, userId);
     return s && { level: s.level, active: s.active, sourceApp: s.sourceApp ?? null, updatedAt: s.updatedAt, periods: (await recordsOf(ctx, userId)).length };
   },
@@ -70,7 +77,9 @@ export const upload = mutation({
 export const partner = query({
   args: {},
   handler: async (ctx) => {
-    const { userId, coupleId } = await who(ctx);
+    const w = await paired(ctx);
+    if (!w) return null;
+    const { userId, coupleId } = w;
     const other = (await ctx.db.query('coupleMembers').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).collect()).find((m) => m.userId !== userId);
     const s = other && (await shareOf(ctx, other.userId));
     if (!other || !s?.active || s.coupleId !== coupleId) return null;

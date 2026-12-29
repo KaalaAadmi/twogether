@@ -36,9 +36,11 @@ async function newestFor(ctx: QueryCtx, coupleId: Id<'couples'>, me: Id<'users'>
 
 export const latest = query({
   args: {},
+  // Null rather than a throw when unpaired: Home is still subscribed at the moment of unpairing.
   handler: async (ctx) => {
-    const { user, coupleId } = await who(ctx);
-    return newestFor(ctx, coupleId, user._id);
+    const user = await requireUser(ctx);
+    const member = await memberOf(ctx, user._id);
+    return member ? newestFor(ctx, member.coupleId, user._id) : null;
   },
 });
 
