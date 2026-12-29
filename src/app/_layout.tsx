@@ -98,19 +98,16 @@ function Routes() {
   }, [ready, setToken]);
 
   // At launch and on every return to the app: permissions may have changed in Settings, and someone holding the phone
-  // is a cheap moment to get a fix. Face ID and permission dialogs also count as a return, hence the overlap guard.
+  // is a cheap moment to get a fix. Face ID and permission dialogs also count as a return, so only one fix runs at a time.
   useEffect(() => {
     if (!ready) return;
-    let busy = false;
+    let fixing = false;
     const wake = async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        if ((await Location.getBackgroundPermissionsAsync()).granted) await Promise.allSettled([applyTracking(), resumeRegions()]);
-        if ((await Location.getForegroundPermissionsAsync()).granted) await sendFreshFix('foreground');
-      } finally {
-        busy = false;
-      }
+      // Never skipped: both are serialised, and "Always" may have been granted while the last fix was still running.
+      if ((await Location.getBackgroundPermissionsAsync()).granted) await Promise.allSettled([applyTracking(), resumeRegions()]);
+      if (fixing || !(await Location.getForegroundPermissionsAsync()).granted) return;
+      fixing = true;
+      await sendFreshFix('foreground').finally(() => (fixing = false));
     };
     const run = () => void wake().catch(() => {});
     run();

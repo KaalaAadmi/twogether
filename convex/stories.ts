@@ -70,7 +70,7 @@ export const get = query({
     const libId = ctx.db.normalizeId('libraryStories', id), sid = ctx.db.normalizeId('stories', id);
     const l = libId ? await ctx.db.get(libId) : null;
     const s = sid ? await ctx.db.get(sid) : null;
-    if (!l && (!s || s.coupleId !== w.coupleId)) throw new Error('Story not found');
+    if (!l && (!s || s.coupleId !== w.coupleId)) return null; // deleted: the screen says so instead of crashing
     const name = await namer(ctx, w);
     const rows = s?.kind === 'recorded'
       ? (s.audioKey ? [{ _id: s._id as string, recordedBy: s.createdBy, audioKey: s.audioKey, durationMs: (s.seconds ?? 0) * 1000 }] : [])

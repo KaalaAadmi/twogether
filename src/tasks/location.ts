@@ -129,7 +129,8 @@ async function send(fresh: Point[]) {
     rekeyed = out.rekeyed;
     const res = out.res;
     status = res?.status ?? 'no-key';
-    keep = !res || res.status >= 500 || res.status === 401;
+    // No key at all (signed out): nothing is stored, or it would be uploaded after the next sign-in.
+    keep = !!res && (res.status >= 500 || res.status === 401);
     sent = !!res?.ok;
     if (res?.ok) await afterUpload(res, points[points.length - 1]);
   } catch {
