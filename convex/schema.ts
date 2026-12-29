@@ -15,6 +15,7 @@ export default defineSchema({
     pairedAt: v.number(),
     calendarId: v.optional(v.string()),            // chosen Google calendar
     calendarName: v.optional(v.string()),
+    calendarColor: v.optional(v.string()),         // its own colour (calendarList), for events without one
     calendarOwner: v.optional(v.id("users")),      // whose Google token the webhook/cron sync uses
     calendarSyncToken: v.optional(v.string()),
     calendarFullAt: v.optional(v.number()),        // last full (non-incremental) sync
@@ -138,6 +139,7 @@ export default defineSchema({
     goalType: v.union(v.literal("amount"), v.literal("checklist"), v.literal("deadline")),
     target: v.optional(v.number()), unit: v.optional(v.string()),
     dueDate: v.optional(v.string()), googleEventId: v.optional(v.string()),
+    eventDirty: v.optional(v.boolean()),           // date changed; its Google event still has the old one
   }).index("by_note", ["noteId"]),
 
   goalContributions: defineTable({

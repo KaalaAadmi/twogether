@@ -3,7 +3,7 @@ import { internal } from './_generated/api';
 import { mutation, query } from './_generated/server';
 import { firstTime } from './once';
 import { goalView, mine, need } from './notes';
-import { cleanGoal, MAX_AMOUNT } from './rules';
+import { cleanGoal, MAX_AMOUNT, validDate } from './rules';
 import { memberOf, requireUser } from './users';
 
 const kind = v.union(v.literal('amount'), v.literal('checklist'), v.literal('deadline'));
@@ -21,6 +21,21 @@ export const create = mutation({
     await ctx.db.insert('goals', { noteId, goalType: a.goalType, ...(g.target !== undefined && { target: g.target }), ...(g.unit && { unit: g.unit }), ...(g.dueDate && { dueDate: g.dueDate }) });
     if (g.dueDate) await ctx.scheduler.runAfter(0, internal.milestones.publish, { coupleId: member.coupleId });
     return noteId;
+  },
+});
+
+// Change or clear (no dueDate) a goal's date. Its Google Calendar event follows via milestones.publish, retried hourly.
+export const setDueDate = mutation({
+  args: { id: v.id('notes'), dueDate: v.optional(v.string()) },
+  handler: async (ctx, { id, dueDate }) => {
+    const { note } = await need(ctx, id);
+    const goal = await ctx.db.query('goals').withIndex('by_note', (q) => q.eq('noteId', id)).unique();
+    if (note.kind !== 'goal' || !goal || goal.goalType === 'checklist') throw new Error('This goal has no date');
+    if (dueDate === undefined ? goal.goalType === 'deadline' : !validDate(dueDate)) throw new Error('Pick a valid date');
+    if (dueDate === goal.dueDate) return;
+    await ctx.db.patch(goal._id, { dueDate, ...(goal.googleEventId && { eventDirty: true }) });
+    await ctx.db.patch(id, { updatedAt: Date.now() });
+    await ctx.scheduler.runAfter(0, internal.milestones.publish, { coupleId: note.coupleId });
   },
 });
 

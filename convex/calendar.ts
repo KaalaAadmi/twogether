@@ -123,7 +123,7 @@ export const syncCtx = internalQuery({
     const c = await ctx.db.get(coupleId);
     const owner = c?.calendarOwner && (await ctx.db.get(c.calendarOwner));
     if (!c?.calendarId || !owner) return null;
-    return { calendarId: c.calendarId, syncToken: c.calendarSyncToken, clerkId: owner.clerkId, watch: c.calendarWatch ?? null };
+    return { calendarId: c.calendarId, syncToken: c.calendarSyncToken, color: c.calendarColor ?? null, clerkId: owner.clerkId, watch: c.calendarWatch ?? null };
   },
 });
 
@@ -188,6 +188,11 @@ export const sync = internalAction({
     if (!c) return;
     const token = await googleToken(c.clerkId);
     const syncToken = full ? undefined : c.syncToken;
+    // The calendar's own colour: filled in for calendars connected before it was stored, re-read on each full resync.
+    if (full || !c.color) {
+      const own = await g<{ backgroundColor?: string }>(token, `/users/me/calendarList/${encodeURIComponent(c.calendarId)}`).catch(() => null);
+      if (own?.backgroundColor) await ctx.runMutation(internal.calendar.setCalendarColor, { coupleId, color: own.backgroundColor });
+    }
     try {
       await pull(ctx, coupleId, c.calendarId, token, syncToken);
     } catch (e) {
@@ -260,10 +265,15 @@ export const calendars = action({
   },
 });
 
+export const setCalendarColor = internalMutation({
+  args: { coupleId: v.id('couples'), color: v.string() },
+  handler: async (ctx, { coupleId, color }) => { await ctx.db.patch(coupleId, { calendarColor: color }); },
+});
+
 export const setCalendar = internalMutation({
-  args: { coupleId: v.id('couples'), calendarId: v.string(), name: v.string(), ownerId: v.id('users') },
+  args: { coupleId: v.id('couples'), calendarId: v.string(), name: v.string(), color: v.string(), ownerId: v.id('users') },
   handler: async (ctx, a) => {
-    await ctx.db.patch(a.coupleId, { calendarId: a.calendarId, calendarName: a.name, calendarOwner: a.ownerId, calendarSyncToken: undefined, calendarWatch: undefined });
+    await ctx.db.patch(a.coupleId, { calendarId: a.calendarId, calendarName: a.name, calendarColor: a.color, calendarOwner: a.ownerId, calendarSyncToken: undefined, calendarWatch: undefined });
     await ctx.scheduler.runAfter(0, internal.milestones.forget, { coupleId: a.coupleId }); // their Google events live in the old calendar
   },
 });
@@ -275,7 +285,7 @@ export const choose = action({
     const list = await ctx.runAction(api.calendar.calendars, {});
     const cal = list.find((c) => c.id === calendarId);
     if (!cal) throw new ConvexError('That calendar is not available to you.');
-    await ctx.runMutation(internal.calendar.setCalendar, { coupleId: w.coupleId, calendarId, name: cal.name.slice(0, 80), ownerId: w.userId });
+    await ctx.runMutation(internal.calendar.setCalendar, { coupleId: w.coupleId, calendarId, name: cal.name.slice(0, 80), color: cal.color, ownerId: w.userId });
     // Events first: if opening the live-update channel fails, they still show now (the hourly job retries the channel).
     try { await ctx.runAction(internal.calendar.sync, { coupleId: w.coupleId, full: true }); } catch (e) { friendly(e); }
     await ctx.runAction(internal.calendar.startWatch, { coupleId: w.coupleId }).catch((e) => console.log('calendar watch failed', String(e)));

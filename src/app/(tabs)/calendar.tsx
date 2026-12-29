@@ -14,6 +14,7 @@ import { Icon } from '@/components/Icon';
 type Ev = NonNullable<ReturnType<typeof useQuery<typeof api.calendar.range>>>[number];
 
 function Row({ e }: { e: Ev }) {
+  const own = useQuery(api.users.me)?.couple?.calendarColor;
   const when = whenLabel(e);
   return (
     <Pressable
@@ -22,7 +23,7 @@ function Row({ e }: { e: Ev }) {
       onPress={() => router.push({ pathname: '/event/[id]', params: { id: e.googleEventId } })}
       className="min-h-14 flex-row items-stretch gap-3 py-3 active:opacity-60"
     >
-      <View className="w-[5px] rounded-sm" style={{ backgroundColor: colorHex(e.colorId) }} />
+      <View className="w-[5px] rounded-sm" style={{ backgroundColor: colorHex(e.colorId, own) }} />
       <View className="flex-1 justify-center">
         <Text numberOfLines={1} className="font-semibold text-ink">{e.title}</Text>
         {!!e.location && <Text numberOfLines={1} className="text-xs text-muted">{e.location}</Text>}
@@ -127,7 +128,7 @@ export default function Calendar() {
                           <Text className={`${d === today ? 'font-bold text-bg' : 'font-medium text-ink'}`}>{Number(d.slice(8))}</Text>
                         </View>
                         <View className="mt-px h-[5px] flex-row gap-1">
-                          {evs.slice(0, 3).map((e) => <View key={e.googleEventId} className="size-[5px] rounded-full" style={{ backgroundColor: colorHex(e.colorId) }} />)}
+                          {evs.slice(0, 3).map((e) => <View key={e.googleEventId} className="size-[5px] rounded-full" style={{ backgroundColor: colorHex(e.colorId, me?.couple?.calendarColor) }} />)}
                         </View>
                       </Pressable>
                     )}

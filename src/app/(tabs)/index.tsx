@@ -202,6 +202,7 @@ function when(start: string, allDay: boolean, now: number) {
 
 function EventCard() {
   const e = useQuery(api.calendar.next);
+  const own = useQuery(api.users.me)?.couple?.calendarColor;
   const now = useNow(60_000);
   if (e === undefined) return null;
   if (e === null) {
@@ -213,7 +214,7 @@ function EventCard() {
     );
   }
   const w = when(e.start, e.allDay, now);
-  const c = colorHex(e.colorId);
+  const c = colorHex(e.colorId, own);
   return (
     <Card onPress={() => router.push('/calendar')} label={`${e.title}, ${w.text}, ${w.left} to go`} className="flex-row items-center gap-3">
       <View className="size-11 items-center justify-center rounded-[14px]" style={{ backgroundColor: `${c}22` }}><Icon name="cake" size={22} color={c} /></View>

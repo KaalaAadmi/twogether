@@ -77,7 +77,7 @@ function Form({ init }: { init?: NonNullable<ReturnType<typeof useQuery<typeof a
       <TextInput accessibilityLabel="Location" value={place} onChangeText={setPlace} maxLength={200} placeholder="Location (optional)" placeholderTextColor="#9A8F97" className="min-h-12 rounded-2xl border border-line bg-surf px-4 text-base text-ink" />
       <Text className="text-muted">Calendar: <Text className="font-semibold text-ink">{calName ?? 'Shared calendar'}</Text></Text>
       <View className="gap-2">
-        <Text className="text-xs font-bold uppercase tracking-wider text-muted">Colour · {colorName(shown)}</Text>
+        <Text className="text-xs font-bold uppercase tracking-wider text-muted">Colour · {colorName(shown, me?.couple?.calendarColor)}</Text>
         <View accessibilityRole="radiogroup" className="flex-row flex-wrap gap-3">
           {COLORS.map(([id, name, hex]) => (
             <Pressable key={id} accessibilityRole="radio" accessibilityLabel={name} accessibilityState={{ selected: shown === id }} onPress={() => setColor(id)} hitSlop={4} className="size-11 items-center justify-center rounded-full" style={{ backgroundColor: hex, borderWidth: shown === id ? 3 : 0, borderColor: '#221D24' }} />

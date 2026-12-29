@@ -10,6 +10,8 @@ import { useMutation, useQuery } from 'convex/react';
 
 import { queued } from '@/lib/outbox';
 import { OfflinePill } from '@/components/OfflinePill';
+import { Pill } from '@/components/Pickers';
+import { localDate } from '@/lib/calendar';
 import { Ring } from '@/components/Ring';
 import { useNow } from '@/lib/now';
 import { status } from '@/lib/theme';
@@ -18,7 +20,7 @@ import { NoteColors } from '@/components/NoteColors';
 
 const COLOR = { amount: status.fresh, checklist: '#4A63D9', deadline: '#E2546B' } as const;
 const fail = (e?: unknown) => Alert.alert("Couldn't save", e instanceof Error && !e.message.includes('Server Error') ? e.message : 'Check your connection and try again.');
-const day = (t: number) => new Date(t).toLocaleDateString('en-IE', { day: 'numeric', month: 'short' });
+const day = (t: number, year?: boolean) => new Date(t).toLocaleDateString('en-IE', { day: 'numeric', month: 'short', ...(year && { year: 'numeric' }) });
 
 export default function GoalScreen() {
   const { id } = useLocalSearchParams<{ id: Id<'notes'> }>();
@@ -28,6 +30,7 @@ export default function GoalScreen() {
   const addBlock = queued('notes.addBlock', useMutation(api.notes.addBlock));
   const editBlock = queued('notes.editBlock', useMutation(api.notes.editBlock));
   const archive = useMutation(api.notes.archive);
+  const setDueDate = useMutation(api.goals.setDueDate);
   const now = useNow(60_000);
   const [draft, setDraft] = useState('');
 
@@ -38,6 +41,7 @@ export default function GoalScreen() {
   const { p, label } = goalProgress(stats, stats, now);
   const color = COLOR[stats.goalType];
 
+  const moveTo = (dueDate?: string) => setDueDate({ id, dueDate }).catch(fail);
   const add = () => {
     const n = Number(draft.replace(',', '.'));
     if (!(n > 0)) return Alert.alert('Enter an amount above 0');
@@ -65,9 +69,25 @@ export default function GoalScreen() {
       <View className="items-center gap-2 py-3">
         <Ring p={p} size={120} color={color} label={`${Math.round(p * 100)}%`} />
         <Text className="text-base font-semibold text-ink">{label}</Text>
-        {stats.goalType === 'amount' && stats.dueDate && <Text className="text-xs text-muted">by {stats.dueDate}</Text>}
-        {stats.goalType === 'deadline' && <Text className="text-xs text-muted">{stats.dueDate}</Text>}
       </View>
+
+      {stats.goalType !== 'checklist' && (
+        <View className="min-h-14 flex-row items-center justify-between gap-2 rounded-2xl border border-line bg-surf px-4">
+          {stats.dueDate ? (
+            <>
+              <Text className="flex-1 text-ink">{stats.goalType === 'amount' ? 'Target date' : 'Date'}</Text>
+              <Pill label="Goal date" mode="date" value={Date.parse(`${stats.dueDate}T12:00:00`)} onChange={(ms) => moveTo(localDate(ms))} text={day(Date.parse(`${stats.dueDate}T12:00:00`), true)} />
+              {stats.goalType === 'amount' && (
+                <Pressable accessibilityRole="button" accessibilityLabel="Remove target date" onPress={() => moveTo(undefined)} className="min-h-11 justify-center pl-2"><Text className="font-semibold text-muted">Remove</Text></Pressable>
+              )}
+            </>
+          ) : (
+            <Pressable accessibilityRole="button" onPress={() => moveTo(localDate(Date.now() + 30 * 86_400_000))} className="min-h-11 flex-1 justify-center">
+              <Text className="font-semibold text-accent">Add a target date</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
 
       {stats.goalType === 'amount' && (
         <>
