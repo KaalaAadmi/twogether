@@ -17,6 +17,7 @@ final class Presence: NSObject, CLLocationManagerDelegate {
   private var fixer: CLLocationManager?   // one-shot fixes only, so its answers can't be mistaken for events
   private var waiting: [(id: Int, trigger: String, fallback: CLLocation?, arrivedAt: Double?, departedAt: Double?)] = []
   private var timeout: Timer?
+  private var requestedAt = Date.distantPast
   private var uploading = false
   private var again = false
   private var requests: [(job: Int, recordedAt: Double?, done: (Bool) -> Void)] = [] // JS calls waiting for their upload
@@ -111,7 +112,15 @@ final class Presence: NSObject, CLLocationManagerDelegate {
 
   func locationManager(_ m: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
     guard enabled, let location = locations.last else { return }
-    if m === fixer { finishFix(location) } else { handle("slc", location) }
+    guard m === fixer else { handle("slc", location); return }
+    // requestLocation() may answer with a cached position, which would use up an exit without moving the circle: ask again.
+    if let timer = timeout, location.timestamp < requestedAt.addingTimeInterval(-5), waiting.contains(where: { Rules.isMovement($0.trigger) }) {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+        if self?.timeout === timer { self?.fixer?.requestLocation() } // not after the 20 s limit or stop()
+      }
+      return
+    }
+    finishFix(location)
   }
 
   func locationManager(_ m: CLLocationManager, didVisit visit: CLVisit) {
@@ -155,6 +164,7 @@ final class Presence: NSObject, CLLocationManagerDelegate {
       m.desiredAccuracy = kCLLocationAccuracyHundredMeters
       fixer = m
     }
+    requestedAt = Date()
     timeout = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { [weak self] _ in self?.finishFix(nil) }
     DispatchQueue.main.async { [weak self] in self?.fixer?.requestLocation() } // after the caller has noted the job
     return id
@@ -183,7 +193,10 @@ final class Presence: NSObject, CLLocationManagerDelegate {
         battery: level >= 0 ? Int((level * 100).rounded()) : nil,
         charging: state == .unknown ? nil : state != .unplugged,
         trigger: job.trigger, arrivedAt: job.arrivedAt, departedAt: job.departedAt)
-      if Rules.stale(trigger: job.trigger, recordedAt: point.recordedAt, newest: newestRecordedAt) { continue }
+      if Rules.stale(trigger: job.trigger, recordedAt: point.recordedAt, newest: newestRecordedAt) {
+        note(job.trigger, status: "no new position")
+        continue
+      }
       newestRecordedAt = max(newestRecordedAt, point.recordedAt)
       Files.write("queue.json", Rules.capped(queue() + [point])) // on disk before the network, in case iOS suspends us
       for i in requests.indices where requests[i].job == job.id { requests[i].recordedAt = point.recordedAt }
@@ -231,7 +244,10 @@ final class Presence: NSObject, CLLocationManagerDelegate {
     let at = (Date().timeIntervalSince1970 * 1000).rounded()
     var last: [String: Any] = ["at": at, "trigger": sent.last?.trigger ?? "", "ok": ok]
     if let status { last["status"] = status }
-    UserDefaults.standard.set(last, forKey: "presence.lastUpload")
+    // Background health's "Last move update": opening the app to read it must not overwrite it.
+    if let move = sent.last(where: { Rules.isMovement($0.trigger) }) {
+      UserDefaults.standard.set(last.merging(["trigger": move.trigger]) { $1 }, forKey: "presence.lastUpload")
+    }
     if ok, let data, let body = String(data: data, encoding: .utf8) { last["body"] = body }
     onUpload?(last)
     let more = again
@@ -288,6 +304,7 @@ final class Presence: NSObject, CLLocationManagerDelegate {
 
   private func note(_ kind: String, at: Double? = nil, accuracy: Double? = nil, status: String) {
     var log: [LogEntry] = Files.read("log.json") ?? []
+    if status == "no new position", log.last?.status == status { return } // iOS repeats itself; keep the log readable
     log.append(LogEntry(at: at ?? (Date().timeIntervalSince1970 * 1000).rounded(), kind: kind, accuracyM: accuracy, status: status))
     Files.write("log.json", Array(log.suffix(50)))
   }

@@ -180,7 +180,7 @@ Rebuild both dev clients first (new native modules).
 ### iPhone low-power module
 **In Xcode, without going out:** run the app on the iPhone from `ios/TwoGether.xcworkspace`, background it, lock the screen, then Debug → Simulate Location → Add GPX File → `modules/ios-presence/walk.gpx` (3 km walk). Background health should then list `region-exit` and `slc` events marked "sent".
 
-**In the field:**
+**In the field** (install with `npx expo run:ios --device --configuration Release`: a Debug build loads its JS from the Mac, so away from home "Update" can fail and the battery figure means little):
 1. Leave the phone still for 2 h: no blue arrow, and only occasional events.
 2. Walk or drive 2 km with the app closed (not force-quit): the partner sees new positions.
 3. After 24 h, note TwoGether's share in iPhone Settings → Battery.

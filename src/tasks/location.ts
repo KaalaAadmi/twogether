@@ -20,7 +20,7 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(LOCATION_TASK, 
   if (error || !data?.locations?.length) return;
   const live = (await KV.getItem(LIVE_KEY)) === '1';
   // iOS: these are continuous updates left over from an older build or a finished live share; turn them off.
-  if (presence && !live) await applyTracking().catch(() => {});
+  if (presence && !live) await startTracking().catch(() => {}); // copies the key across first: the module won't start without it
   await report(data.locations, live ? 'live' : Platform.OS === 'android' ? 'heartbeat' : 'move');
 });
 

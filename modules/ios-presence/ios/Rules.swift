@@ -21,6 +21,8 @@ enum Rules {
     Array(queue.sorted { $0.recordedAt < $1.recordedAt }.suffix(queueMax))
   }
 
+  static func isMovement(_ trigger: String) -> Bool { ["slc", "region-exit", "visit-arrive", "visit-depart"].contains(trigger) }
+
   /// iOS repeats region exits and hands back cached positions: a movement event needs a position newer than any already queued.
   static func stale(trigger: String, recordedAt: Double, newest: Double) -> Bool {
     (trigger == "slc" || trigger == "region-exit") && recordedAt <= newest
