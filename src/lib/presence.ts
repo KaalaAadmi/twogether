@@ -2,7 +2,7 @@
 import { requireOptionalNativeModule, type NativeModule } from 'expo';
 
 export type NativeUpload = { at: number; trigger: string; ok: boolean; status?: number; body?: string };
-export type PresenceEvent = { at: number; kind: string; status: string; accuracyM?: number };
+export type PresenceEvent = { at: number; kind: string; status: string; accuracyM?: number; radiusM?: number };
 export type PresenceStatus = {
   enabled: boolean;
   slc: boolean;

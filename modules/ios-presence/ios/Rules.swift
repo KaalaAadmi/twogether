@@ -28,6 +28,15 @@ enum Rules {
     (trigger == "slc" || trigger == "region-exit") && recordedAt <= newest
   }
 
+  /// Stationary circle: two minutes of travel at the fix's speed, 200 m to 2 km. CoreLocation's unknown speed is negative.
+  static func radius(speed: Double) -> Double { min(max(speed * 120, 200), 2000) }
+
+  /// Moving fast, exits come every few seconds: within a minute of an upload they only move the circle. Times in ms.
+  static func throttled(trigger: String, now: Double, lastUpload: Double?) -> Bool {
+    guard trigger == "region-exit", let lastUpload else { return false }
+    return (0..<60_000).contains(now - lastUpload)
+  }
+
   /// Same rules as the JS queue: keep when offline (nil), on 5xx and on a rejected key; anything else is final.
   static func keep(status: Int?) -> Bool {
     guard let status else { return true }

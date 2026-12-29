@@ -13,6 +13,13 @@ import Foundation
     precondition(Rules.stale(trigger: "region-exit", recordedAt: 5, newest: 5) && Rules.stale(trigger: "slc", recordedAt: 4, newest: 5), "seen or older position")
     precondition(!Rules.stale(trigger: "slc", recordedAt: 6, newest: 5) && !Rules.stale(trigger: "visit-arrive", recordedAt: 4, newest: 5) && !Rules.stale(trigger: "refresh", recordedAt: 5, newest: 5), "new position, visits and app requests are kept")
 
+    precondition([-1, 0, 1, 1.4, 10, 30].map { Rules.radius(speed: $0) } == [200, 200, 200, 200, 1200, 2000], "speed x 120 s, 200...2000 m, unknown is 200")
+
+    func throttled(_ trigger: String, ago: Double?) -> Bool { Rules.throttled(trigger: trigger, now: 100_000, lastUpload: ago.map { 100_000 - $0 }) }
+    precondition(throttled("region-exit", ago: 0) && throttled("region-exit", ago: 59_999), "an exit within a minute of an upload")
+    precondition(!throttled("region-exit", ago: 60_000) && !throttled("region-exit", ago: nil) && !throttled("region-exit", ago: -1), "a minute on, never uploaded, clock set back")
+    precondition(!throttled("slc", ago: 10_000) && !throttled("visit-depart", ago: 10_000) && !throttled("refresh", ago: 10_000), "only exits are throttled")
+
     let t = Date(timeIntervalSince1970: 1_700_000_000)
     let arrive = Rules.visit(arrival: t, departure: .distantFuture)
     precondition(arrive.trigger == "visit-arrive" && arrive.arrivedAt == 1_700_000_000_000 && arrive.departedAt == nil)

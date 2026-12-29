@@ -119,7 +119,7 @@ export function BackgroundHealth() {
             {native.log.length === 0 && <Text className="text-[13px] text-muted">Nothing yet.</Text>}
             {[...native.log].reverse().map((e, i) => (
               <Text key={i} className="text-[13px] text-muted">
-                {[clock(e.at), e.kind, e.accuracyM !== undefined && `±${Math.round(e.accuracyM)} m`, e.status].filter(Boolean).join(' · ')}
+                {[clock(e.at), e.kind, e.accuracyM !== undefined && `±${Math.round(e.accuracyM)} m`, e.radiusM !== undefined && `${e.radiusM} m radius`, e.status].filter(Boolean).join(' · ')}
               </Text>
             ))}
           </View>

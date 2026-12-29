@@ -9,7 +9,6 @@ final class Presence: NSObject, CLLocationManagerDelegate {
   var onUpload: (([String: Any]) -> Void)?
 
   private static let regionId = "twogether.presence.still" // also in src/lib/presence.ts
-  private static let regionRadius = 200.0
   private static let goodAccuracy = 100.0
   private let enabledKey = "presence.enabled", centreKey = "presence.still"
 
@@ -23,6 +22,7 @@ final class Presence: NSObject, CLLocationManagerDelegate {
   private var requests: [(job: Int, recordedAt: Double?, done: (Bool) -> Void)] = [] // JS calls waiting for their upload
   private var lastJob = 0
   private var newestRecordedAt = 0.0
+  private var uploadedAt: Double? // ms, when the server last took an upload
   private var generation = 0 // bumped by stop(), so an upload still in flight writes nothing afterwards
   private var background = UIBackgroundTaskIdentifier.invalid
 
@@ -71,6 +71,7 @@ final class Presence: NSObject, CLLocationManagerDelegate {
     answer { _ in true }
     uploading = false
     again = false
+    uploadedAt = nil
     Keychain.delete()
     Files.remove("queue.json")
     Files.remove("log.json")
@@ -93,9 +94,12 @@ final class Presence: NSObject, CLLocationManagerDelegate {
 
   // MARK: - stationary circle
 
-  func holdStill(lat: Double, lng: Double, accuracyM: Double) {
+  func holdStill(lat: Double, lng: Double, accuracyM: Double, speed: Double = -1) {
     guard enabled else { return }
-    UserDefaults.standard.set([lat, lng, max(Self.regionRadius, accuracyM)], forKey: centreKey)
+    let radius = max(Rules.radius(speed: speed), accuracyM).rounded() // never smaller than the fix's own error
+    let previous = UserDefaults.standard.array(forKey: centreKey) as? [Double]
+    if previous?.last != radius { note("circle", status: "resized", radius: radius) }
+    UserDefaults.standard.set([lat, lng, radius], forKey: centreKey)
     rearm()
   }
 
@@ -197,13 +201,20 @@ final class Presence: NSObject, CLLocationManagerDelegate {
         note(job.trigger, status: "no new position")
         continue
       }
+      let recent = -location.timestamp.timeIntervalSinceNow < 15 * 60
+      // Not queued, and newestRecordedAt is left alone so an slc sharing this fix is still sent.
+      if Rules.throttled(trigger: job.trigger, now: Date().timeIntervalSince1970 * 1000, lastUpload: uploadedAt) {
+        if recent { newest = location }
+        note(job.trigger, status: "re-centred, not sent")
+        continue
+      }
       newestRecordedAt = max(newestRecordedAt, point.recordedAt)
       Files.write("queue.json", Rules.capped(queue() + [point])) // on disk before the network, in case iOS suspends us
       for i in requests.indices where requests[i].job == job.id { requests[i].recordedAt = point.recordedAt }
       note(job.trigger, at: point.recordedAt, accuracy: point.accuracyM, status: "queued")
-      if -location.timestamp.timeIntervalSinceNow < 15 * 60 { newest = location }
+      if recent { newest = location }
     }
-    if let newest { holdStill(lat: newest.coordinate.latitude, lng: newest.coordinate.longitude, accuracyM: newest.horizontalAccuracy) }
+    if let newest { holdStill(lat: newest.coordinate.latitude, lng: newest.coordinate.longitude, accuracyM: newest.horizontalAccuracy, speed: newest.speed) }
     flush()
   }
 
@@ -238,6 +249,7 @@ final class Presence: NSObject, CLLocationManagerDelegate {
     uploading = false
     if !Rules.keep(status: status) { Files.write("queue.json", queue().filter { !sent.contains($0) }) }
     let ok = status.map { (200..<300).contains($0) } ?? false
+    if ok { uploadedAt = Date().timeIntervalSince1970 * 1000 }
     let outcome = ok ? "sent" : status.map { "error \($0)" } ?? "offline"
     mark(sent, outcome)
     answer(ok) { r in sent.contains { $0.recordedAt == r.recordedAt } }
@@ -298,14 +310,15 @@ final class Presence: NSObject, CLLocationManagerDelegate {
     (Files.read("log.json") ?? [LogEntry]()).map { e in
       var out: [String: Any] = ["at": e.at, "kind": e.kind, "status": e.status]
       if let accuracy = e.accuracyM { out["accuracyM"] = accuracy }
+      if let radius = e.radiusM { out["radiusM"] = radius }
       return out
     }
   }
 
-  private func note(_ kind: String, at: Double? = nil, accuracy: Double? = nil, status: String) {
+  private func note(_ kind: String, at: Double? = nil, accuracy: Double? = nil, status: String, radius: Double? = nil) {
     var log: [LogEntry] = Files.read("log.json") ?? []
-    if status == "no new position", log.last?.status == status { return } // iOS repeats itself; keep the log readable
-    log.append(LogEntry(at: at ?? (Date().timeIntervalSince1970 * 1000).rounded(), kind: kind, accuracyM: accuracy, status: status))
+    if ["no new position", "re-centred, not sent"].contains(status), log.last?.status == status { return } // iOS repeats itself; keep the log readable
+    log.append(LogEntry(at: at ?? (Date().timeIntervalSince1970 * 1000).rounded(), kind: kind, accuracyM: accuracy, status: status, radiusM: radius))
     Files.write("log.json", Array(log.suffix(50)))
   }
 
@@ -321,6 +334,7 @@ private struct LogEntry: Codable {
   var kind: String
   var accuracyM: Double?
   var status: String
+  var radiusM: Double?
 }
 
 /// Small JSON files in the app's container, readable after the first unlock (the iOS default).
