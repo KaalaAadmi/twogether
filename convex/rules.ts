@@ -317,6 +317,10 @@ export function cleanMilestone(a: { title: string; date: string }): { title: str
   return { title, date: a.date };
 }
 
+// Countdown pushes go out a week before, the day before and on the day. Null = nothing to send.
+export const countdownText = (days: number, title: string) =>
+  days === 0 ? `Today: ${title}` : days === 1 || days === 7 ? `${days} day${days === 1 ? '' : 's'} to ${title}` : null;
+
 // Next time this date falls on or after `today` (YYYY-MM-DD), or null if a one-off has passed. 29 Feb lands on 28 Feb in other years.
 export function nextOccurrence(date: string, yearly: boolean, today: string): { date: string; days: number } | null {
   let next = date;

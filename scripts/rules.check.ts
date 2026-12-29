@@ -1,6 +1,6 @@
 // Run: node scripts/rules.check.ts
 import assert from 'node:assert/strict';
-import { cleanNickname, haversineM, isRedeemable, newCode, normalizeCode, parsePoints, sha256Hex, splitLines, splitLink, validDate, cleanGoal, goalProgress, cleanEvent, rowFromGoogle, cleanMilestone, nextOccurrence, daysBetween, allDayBody, heatGrid, pinkShade, isNewPlace, cleanMemory, thumbKey, liveEndsAt, etaMin, arrived, LIVE_CAP_MS, liveCard, audioKeyOk, cleanStory, readSeconds, storyPrompt, parseStory, MAX_RECORD_S, mmss } from '../convex/rules.ts';
+import { cleanNickname, haversineM, isRedeemable, newCode, normalizeCode, parsePoints, sha256Hex, splitLines, splitLink, validDate, cleanGoal, goalProgress, cleanEvent, rowFromGoogle, cleanMilestone, nextOccurrence, daysBetween, allDayBody, heatGrid, pinkShade, isNewPlace, cleanMemory, thumbKey, liveEndsAt, etaMin, arrived, LIVE_CAP_MS, liveCard, audioKeyOk, cleanStory, readSeconds, storyPrompt, parseStory, MAX_RECORD_S, mmss, countdownText } from '../convex/rules.ts';
 
 // notes
 assert.deepEqual(splitLines(' milk \n\n  eggs\nabcdef', 3), ['mil', 'egg', 'abc']);
@@ -76,6 +76,10 @@ assert.deepEqual([row?.start, row?.allDay, row?.colorId, row?.createdBy], ['2026
 assert.equal(rowFromGoogle({ id: 'a', status: 'cancelled' }), null);
 assert.equal(rowFromGoogle({ id: 'a', colorId: '99', start: { date: '2026-11-14' }, end: { date: '2026-11-15' } })?.colorId, undefined);
 assert.equal(rowFromGoogle({ id: 'a', start: { date: '2026-11-14' }, end: { date: '2026-11-15' } })?.title, '(No title)');
+assert.equal(countdownText(7, 'our trip'), '7 days to our trip');
+assert.equal(countdownText(1, 'our trip'), '1 day to our trip');
+assert.equal(countdownText(0, 'our trip'), 'Today: our trip');
+assert.equal(countdownText(3, 'our trip'), null);
 console.log('rules ok');
 
 // milestones

@@ -3,7 +3,7 @@ import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { action, internalAction, internalMutation, internalQuery, query, type QueryCtx } from './_generated/server';
 import { friendly, g, GoogleError, googleToken, me } from './calendar';
-import { allDayBody, cleanMilestone } from './rules';
+import { allDayBody, cleanMilestone, countdownText, dublinDate, nextOccurrence } from './rules';
 import { memberOf, requireUser } from './users';
 
 const kind = v.union(v.literal('met'), v.literal('first_date'), v.literal('together_since'), v.literal('custom'));
@@ -158,5 +158,23 @@ export const forget = internalMutation({
     for (const m of await ctx.db.query('milestones').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).take(100)) await ctx.db.patch(m._id, { googleEventId: undefined });
     for (const r of await goalRows(ctx, coupleId)) if (r.googleEventId) await ctx.db.patch(r.goalId, { googleEventId: undefined });
     await ctx.scheduler.runAfter(0, internal.milestones.publish, { coupleId });
+  },
+});
+
+// Daily (crons.ts). push.send drops it for anyone who has not turned Countdowns on.
+// ponytail: reads every couple's milestones, fine for a handful of couples.
+export const remind = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const today = dublinDate(Date.now());
+    for (const couple of await ctx.db.query('couples').take(20)) {
+      const members = await ctx.db.query('coupleMembers').withIndex('by_couple', (q) => q.eq('coupleId', couple._id)).collect();
+      for (const m of await ctx.db.query('milestones').withIndex('by_couple', (q) => q.eq('coupleId', couple._id)).take(100)) {
+        const next = nextOccurrence(m.date, m.yearly, today);
+        const title = next && countdownText(next.days, m.title);
+        if (!title) continue;
+        for (const x of members) await ctx.scheduler.runAfter(0, internal.push.send, { toId: x.userId, title, channelId: 'default', pref: 'countdowns' });
+      }
+    }
   },
 });

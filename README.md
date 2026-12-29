@@ -85,7 +85,7 @@ An event with no colour of its own shows in the shared calendar's colour, under 
 
 ## Milestones (built, untested on device)
 Calendar tab -> heart icon -> `src/app/milestones.tsx` (days together, Coming up, Past) and `src/app/milestone/edit.tsx`. `convex/milestones.ts`: met / first date / together since (one each, always yearly) plus custom dates (yearly or one-off) are written to the shared Google calendar as all-day events (`RRULE:FREQ=YEARLY`). Goals with a date are listed too and get a Google event; archiving a goal removes it. If Google is down or no calendar is chosen yet, the milestone still saves and the hourly `calendar.maintain` publishes it later. Changing the shared calendar republishes everything into the new one. The 03:00 UTC hourly run is a full resync, because incremental syncs never add new instances of a yearly event. Pure maths (`cleanMilestone`, `nextOccurrence`, `allDayBody`) is checked by `scripts/rules.check.ts`.
-Not yet: the first-run milestones step; editing a goal's date later (goals can't change their date yet); the Home card doesn't show countdowns.
+Home shows the next milestone counting down. A daily cron (`milestones.remind`, 08:00 UTC) sends "N days to X" 7 days, 1 day and on the day to whoever turned **Countdowns** on. First-run setup has a skippable milestones step, and a goal's date can be changed or removed on the goal screen (its Google event follows).
 
 Event times use the native date/time pickers (`@react-native-community/datetimepicker`, a native module: rebuild the dev client once).
 

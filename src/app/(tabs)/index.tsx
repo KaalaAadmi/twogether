@@ -7,13 +7,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '@convex/_generated/api';
 import { useMutation, useQuery } from 'convex/react';
 
-import { addDays, MOODS } from '@convex/rules';
+import { addDays, daysBetween, MOODS, nextOccurrence } from '@convex/rules';
 
 import { Avatar, Banner, Button, Cap, Card, Fresh, Logo, MiniMap } from '@/components/ui';
 import { useAskUpdate } from '@/components/AskUpdate';
 import { VisitPrompt } from '@/components/VisitPrompt';
 import { useToast } from '@/components/Toast';
-import { colorHex } from '@/lib/calendar';
+import { colorHex, localDate } from '@/lib/calendar';
 import { ageLabel, distanceLabel, freshness, stayLabel } from '@/lib/freshness';
 import { HEAT } from '@/lib/heat';
 import { enterNaughty } from '@/lib/lock';
@@ -283,6 +283,33 @@ function LatestMoment({ name }: { name: string }) {
   );
 }
 
+// The next milestone or anniversary counting down; nothing to show until one is added.
+function MilestoneCard() {
+  const data = useQuery(api.milestones.list);
+  const today = localDate(useNow(60_000));
+  const next = (data?.milestones ?? [])
+    .flatMap((m) => { const n = nextOccurrence(m.date, m.yearly, today); return n ? [{ ...n, title: m.title, years: m.yearly ? Math.round(daysBetween(m.date, n.date) / 365.25) : 0 }] : []; })
+    .sort((a, b) => a.days - b.days)[0];
+  if (!next) return null;
+  const when = new Date(`${next.date}T12:00:00`).toLocaleDateString('en-IE', { weekday: 'short', day: 'numeric', month: 'short' });
+  const sub = next.years ? `${when} · ${next.years} ${next.years === 1 ? 'year' : 'years'}` : when;
+  return (
+    <Card onPress={() => router.push('/milestones')} label={`${next.title}, ${next.days === 0 ? 'today' : `in ${next.days} days`}, ${sub}`} className="flex-row items-center gap-3">
+      <View className="size-11 items-center justify-center rounded-[14px] bg-her/10"><Icon name="heart" size={22} color="ink" /></View>
+      <View className="flex-1">
+        <Text numberOfLines={1} className="font-bold text-ink">{next.title}</Text>
+        <Text className="text-[13px] text-muted">{sub}</Text>
+      </View>
+      {next.days === 0 ? <Text className="font-serif text-[22px] font-semibold text-ink">Today</Text> : (
+        <View className="items-center">
+          <Text className="font-serif text-[26px] font-semibold text-ink">{next.days}</Text>
+          <Text className="text-[13px] text-muted">{next.days === 1 ? 'day' : 'days'}</Text>
+        </View>
+      )}
+    </Card>
+  );
+}
+
 export default function Home() {
   const { top } = useSafeAreaInsets();
   const me = useQuery(api.users.me);
@@ -316,6 +343,7 @@ export default function Home() {
       <MoodPicker mine={me?.user.mood} />
       <MetCard />
       <EventCard />
+      <MilestoneCard />
       <TipCard />
       <Card onPress={() => router.push('/together')} label="Together: challenges and quizzes" className="flex-row items-center gap-3">
         <Icon name="heart" size={20} color="ink" />
