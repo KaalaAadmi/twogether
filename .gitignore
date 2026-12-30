@@ -47,3 +47,8 @@ example
 
 # Gradle output of local Expo modules
 modules/*/android/build/
+
+# Extra
+.vscode/
+.claude/
+.agents/
