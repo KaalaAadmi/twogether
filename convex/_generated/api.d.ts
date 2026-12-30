@@ -9,6 +9,8 @@
  */
 
 import type * as activity from "../activity.js";
+import type * as ai from "../ai.js";
+import type * as aiRules from "../aiRules.js";
 import type * as apns from "../apns.js";
 import type * as calendar from "../calendar.js";
 import type * as countries from "../countries.js";
@@ -53,6 +55,8 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   activity: typeof activity;
+  ai: typeof ai;
+  aiRules: typeof aiRules;
   apns: typeof apns;
   calendar: typeof calendar;
   countries: typeof countries;

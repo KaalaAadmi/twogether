@@ -3,12 +3,15 @@ import { useMutation, useQuery } from 'convex/react';
 import { useState } from 'react';
 import { Alert, Pressable, Text, TextInput, View } from 'react-native';
 
+import { AskMore } from '@/components/AskMore';
 import { msg } from '@/lib/error';
 
 export default function Tips() {
   const tips = useQuery(api.naughty.tips);
   const vote = useMutation(api.naughty.vote);
   const add = useMutation(api.naughty.addTip);
+  const asked = useQuery(api.naughty.asked, { kind: 'spicyTips' });
+  const ask = useMutation(api.naughty.askForMore);
   const [i, setI] = useState(() => Math.random());
   const [text, setText] = useState('');
   const [adding, setAdding] = useState(false);
@@ -39,6 +42,7 @@ export default function Tips() {
       ) : (
         <Pressable accessibilityRole="button" onPress={() => setAdding(true)} className="min-h-12 items-center justify-center rounded-2xl bg-soft"><Text className="font-bold text-ink">Add your own</Text></Pressable>
       )}
+      <AskMore state={asked} onAsk={() => ask({ kind: 'spicyTips' }).catch((e) => Alert.alert("Couldn't ask", msg(e)))} />
     </View>
   );
 }

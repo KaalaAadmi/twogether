@@ -7,6 +7,7 @@ import { Alert, Linking, Platform, Pressable, ScrollView, Switch, Text, View } f
 import { DevPanel } from '@/components/DevPanel';
 import { Avatar, Card, Chev, Group, Label, Row } from '@/components/ui';
 import { clearWidget } from '@/lib/widget';
+import { useNow } from '@/lib/now';
 import { useSetup } from '@/lib/setup';
 import { stopSharing } from '@/lib/teardown';
 import { useLock } from '@/lib/lock';
@@ -15,10 +16,19 @@ import { useAppearance, type AppearanceMode } from '@/lib/theme';
 const GRACE = { 0: 'Immediately', 30: 'After 30 seconds', 60: 'After 1 minute' } as const;
 const MODES: [AppearanceMode, string][] = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
 
+// The worker on the home box checks in at least every 2 minutes; 5 minutes of silence means it's off.
+function boxState(lastSeenAt: number | null, now: number) {
+  if (!lastSeenAt) return 'Never connected';
+  if (now - lastSeenAt < 5 * 60_000) return 'Online';
+  return `Offline since ${new Date(lastSeenAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+}
+
 // Mockup `settings`: profile card, then grouped rows. Rows for features that aren't built yet are left out, not stubbed.
 export default function Settings() {
   const me = useQuery(api.users.me);
   const places = useQuery(api.places.mine);
+  const box = useQuery(api.ai.status);
+  const now = useNow();
   const pushOk = useQuery(api.push.registered, { platform: Platform.OS === 'ios' ? 'ios' : 'android' });
   const setReal = useMutation(api.pairing.setRealName);
   const { mode, set } = useAppearance();
@@ -66,6 +76,7 @@ export default function Settings() {
       <Group>
         {Platform.OS === 'android' && <Row icon="drop" title="Period sharing" sub="From Health Connect · off unless you turn it on" right={<Chev />} onPress={go('/cycle')} />}
         <Row icon="cal" title="Google Calendar" sub={me?.couple?.calendarName ?? 'Not chosen'} right={<Chev />} onPress={go('/calendar-pick')} />
+        {box && <Row icon="spark" title="AI box" sub={boxState(box.lastSeenAt, now)} />}
         <Row icon="batt" title="Battery & background" sub="Health check" right={<Chev />} onPress={go('/background')} />
       </Group>
 

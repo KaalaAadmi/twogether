@@ -1,10 +1,11 @@
 // Everything naughty is served from here and nowhere else (see notes.ts `mine`/`list`, which refuse these rows).
 // Nothing here pushes, writes to Google, or logs content. unpair deletes it all.
-import { v } from 'convex/values';
+import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
 import { cleanPlace } from './countries';
-import type { Doc } from './_generated/dataModel';
-import { internalMutation, mutation, query, type QueryCtx } from './_generated/server';
+import type { Doc, Id } from './_generated/dataModel';
+import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
+import { likedByBoth, NAUGHTY_KINDS, POOL_TARGET, parseItems, sameKey, type DareItem, type NaughtyKind, type PositionItem, type TipItem } from './aiRules';
 import { CHALLENGES, POSITIONS, TIPS } from './naughtySeed';
 import { addDays, dublinDate, validDate } from './rules';
 import { memberOf, requireUser } from './users';
@@ -15,6 +16,7 @@ const MAX_BODY = 5000;
 const MAX_TIP = 200;
 const MAX_NOTES = 100;
 const WEEKS = 53;
+const MAX_EXAMPLES = 15; // liked / avoid lines sent to the model
 
 async function who(ctx: QueryCtx) {
   const user = await requireUser(ctx);
@@ -23,13 +25,32 @@ async function who(ctx: QueryCtx) {
   return { user, coupleId: member.coupleId };
 }
 
+// Each pool is the built-in cards plus this couple's own (typed in, or written by the AI box), newest of theirs first.
+// shortcut: 500 of their own per pool; page these when a couple gets near it.
+const spicyTips = async (ctx: QueryCtx, coupleId: Id<'couples'>) => [
+  ...(await ctx.db.query('tips').withIndex('by_pool_couple', (q) => q.eq('pool', 'spicy').eq('coupleId', undefined)).take(500)),
+  ...(await ctx.db.query('tips').withIndex('by_pool_couple', (q) => q.eq('pool', 'spicy').eq('coupleId', coupleId)).order('desc').take(500)),
+];
+const dareDeck = async (ctx: QueryCtx, coupleId: Id<'couples'>) => [
+  ...(await ctx.db.query('challenges').withIndex('by_deck_couple', (q) => q.eq('deck', 'naughty').eq('coupleId', undefined)).take(200)),
+  ...(await ctx.db.query('challenges').withIndex('by_deck_couple', (q) => q.eq('deck', 'naughty').eq('coupleId', coupleId)).order('desc').take(500)),
+];
+const cards = async (ctx: QueryCtx, coupleId: Id<'couples'>) => [
+  ...(await ctx.db.query('positions').withIndex('by_couple', (q) => q.eq('coupleId', undefined)).take(300)),
+  ...(await ctx.db.query('positions').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).order('desc').take(500)),
+];
+const completions = (ctx: QueryCtx, coupleId: Id<'couples'>) =>
+  ctx.db.query('challengeCompletions').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).order('desc').take(1000);
+const marksOf = (ctx: QueryCtx, coupleId: Id<'couples'>) =>
+  ctx.db.query('positionMarks').withIndex('by_couple_position', (q) => q.eq('coupleId', coupleId)).take(2000);
+
 // Run once: `npx convex run naughty:seed`. Safe to repeat.
 export const seed = internalMutation({
   args: {},
   handler: async (ctx) => {
-    if (!(await ctx.db.query('challenges').withIndex('by_deck', (q) => q.eq('deck', 'naughty')).first()))
+    if (!(await ctx.db.query('challenges').withIndex('by_deck_couple', (q) => q.eq('deck', 'naughty').eq('coupleId', undefined)).first()))
       for (const c of CHALLENGES) await ctx.db.insert('challenges', { deck: 'naughty', ...c });
-    if (!(await ctx.db.query('positions').first())) for (const p of POSITIONS) await ctx.db.insert('positions', p);
+    if (!(await ctx.db.query('positions').withIndex('by_couple', (q) => q.eq('coupleId', undefined)).first())) for (const p of POSITIONS) await ctx.db.insert('positions', p);
     const spicy = await ctx.db.query('tips').withIndex('by_pool', (q) => q.eq('pool', 'spicy')).collect();
     if (!spicy.some((t) => !t.coupleId)) for (const text of TIPS) await ctx.db.insert('tips', { pool: 'spicy', text, active: true });
   },
@@ -162,21 +183,34 @@ export const removeNote = mutation({
 export const dares = query({
   args: {},
   handler: async (ctx) => {
-    const { coupleId } = await who(ctx);
-    const deck = await ctx.db.query('challenges').withIndex('by_deck', (q) => q.eq('deck', 'naughty')).take(200);
-    const done = new Set((await ctx.db.query('challengeCompletions').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).take(500)).map((c) => c.challengeId));
-    return deck.map((c) => ({ _id: c._id, text: c.description, context: c.context, done: done.has(c._id) }));
+    const { user, coupleId } = await who(ctx);
+    const deck = await dareDeck(ctx, coupleId);
+    const done = new Set((await completions(ctx, coupleId)).map((c) => c.challengeId));
+    return deck.filter((c) => !c.skippedBy?.includes(user._id)).map((c) => ({ _id: c._id, text: c.description, context: c.context, done: done.has(c._id), ai: c.source === 'ai' }));
   },
 });
+
+async function myDare(ctx: QueryCtx, id: Id<'challenges'>) {
+  const w = await who(ctx);
+  const c = await ctx.db.get(id);
+  if (!c || c.deck !== 'naughty' || (c.coupleId && c.coupleId !== w.coupleId)) throw new Error('Not found');
+  return { ...w, c };
+}
 
 export const completeDare = mutation({
   args: { id: v.id('challenges') },
   handler: async (ctx, { id }) => {
-    const { user, coupleId } = await who(ctx);
-    const c = await ctx.db.get(id);
-    if (!c || c.deck !== 'naughty') throw new Error('Not found');
-    const rows = await ctx.db.query('challengeCompletions').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).take(500);
-    if (!rows.some((r) => r.challengeId === id)) await ctx.db.insert('challengeCompletions', { coupleId, challengeId: id, completedBy: user._id, at: Date.now() });
+    const { user, coupleId } = await myDare(ctx, id);
+    if (!(await completions(ctx, coupleId)).some((r) => r.challengeId === id)) await ctx.db.insert('challengeCompletions', { coupleId, challengeId: id, completedBy: user._id, at: Date.now() });
+  },
+});
+
+// Thumbs-down on an AI card: gone for me (like a skipped tip), and the next prompt avoids its kind.
+export const skipDare = mutation({
+  args: { id: v.id('challenges') },
+  handler: async (ctx, { id }) => {
+    const { user, c } = await myDare(ctx, id);
+    if (c.source === 'ai' && !c.skippedBy?.includes(user._id)) await ctx.db.patch(id, { skippedBy: [...(c.skippedBy ?? []), user._id] });
   },
 });
 
@@ -186,24 +220,30 @@ export const positions = query({
   args: {},
   handler: async (ctx) => {
     const { user, coupleId } = await who(ctx);
-    const all = await ctx.db.query('positions').take(300);
-    const marks = await ctx.db.query('positionMarks').collect().then((m) => m.filter((x) => x.coupleId === coupleId));
-    return all.map((p) => {
+    const all = await cards(ctx, coupleId);
+    const marks = await marksOf(ctx, coupleId);
+    return all.filter((p) => !p.skippedBy?.includes(user._id)).map((p) => {
       const mine = marks.find((m) => m.positionId === p._id && m.userId === user._id);
       const theirs = marks.find((m) => m.positionId === p._id && m.userId !== user._id);
       return {
-        _id: p._id, title: p.title, description: p.description, difficulty: p.difficulty,
+        _id: p._id, title: p.title, description: p.description, difficulty: p.difficulty, ai: p.source === 'ai',
         want: !!mine?.wantToTry, match: !!mine?.wantToTry && !!theirs?.wantToTry, tried: !!mine?.tried || !!theirs?.tried,
       };
     });
   },
 });
 
+async function myCard(ctx: QueryCtx, id: Id<'positions'>) {
+  const w = await who(ctx);
+  const p = await ctx.db.get(id);
+  if (!p || (p.coupleId && p.coupleId !== w.coupleId)) throw new Error('Not found');
+  return { ...w, p };
+}
+
 export const mark = mutation({
   args: { positionId: v.id('positions'), wantToTry: v.optional(v.boolean()), tried: v.optional(v.boolean()) },
   handler: async (ctx, a) => {
-    const { user, coupleId } = await who(ctx);
-    if (!(await ctx.db.get(a.positionId))) throw new Error('Not found');
+    const { user, coupleId } = await myCard(ctx, a.positionId);
     const rows = await ctx.db.query('positionMarks').withIndex('by_couple_position', (q) => q.eq('coupleId', coupleId).eq('positionId', a.positionId)).collect();
     const mine = rows.find((r) => r.userId === user._id);
     const patch = { ...(a.wantToTry !== undefined && { wantToTry: a.wantToTry }), ...(a.tried !== undefined && { tried: a.tried }) };
@@ -212,14 +252,21 @@ export const mark = mutation({
   },
 });
 
+export const skipPosition = mutation({
+  args: { id: v.id('positions') },
+  handler: async (ctx, { id }) => {
+    const { user, p } = await myCard(ctx, id);
+    if (p.source === 'ai' && !p.skippedBy?.includes(user._id)) await ctx.db.patch(id, { skippedBy: [...(p.skippedBy ?? []), user._id] });
+  },
+});
+
 // ---------- spicy tips ----------
 export const tips = query({
   args: {},
   handler: async (ctx) => {
     const { user, coupleId } = await who(ctx);
-    const all = await ctx.db.query('tips').withIndex('by_pool', (q) => q.eq('pool', 'spicy')).take(500);
     const out = [];
-    for (const t of all.filter((t) => t.active && (!t.coupleId || t.coupleId === coupleId))) {
+    for (const t of (await spicyTips(ctx, coupleId)).filter((t) => t.active)) {
       const vote = await ctx.db.query('tipVotes').withIndex('by_tip_user', (q) => q.eq('tipId', t._id).eq('userId', user._id)).unique();
       if (vote && vote.vote < 0) continue; // skipped tips stay gone
       out.push({ _id: t._id, text: t.text, loved: vote?.vote === 1, mine: t.createdBy === user._id });
@@ -250,6 +297,103 @@ export const addTip = mutation({
   },
 });
 
+// ---------- new cards from the home AI box (queue and endpoints: ai.ts) ----------
+const kindArg = v.union(v.literal('spicyTips'), v.literal('dares'), v.literal('positions'));
+
+type Card = { text: string[]; show: string; typed?: boolean; seen: boolean; liked: boolean; disliked: boolean };
+// One view of a pool, for "how many unseen", "what did they like" and "have we had this one".
+async function pool(ctx: QueryCtx, coupleId: Id<'couples'>, kind: NaughtyKind): Promise<Card[]> {
+  if (kind === 'spicyTips') {
+    const out: Card[] = [];
+    for (const t of await spicyTips(ctx, coupleId)) {
+      const votes = await ctx.db.query('tipVotes').withIndex('by_tip_user', (q) => q.eq('tipId', t._id)).take(10);
+      // "Love it" is private to whoever tapped it, so no tip is ever quoted as liked.
+      out.push({ text: [t.text], show: t.text, typed: !!t.createdBy, seen: votes.length > 0, liked: false, disliked: votes.some((x) => x.vote < 0) });
+    }
+    return out;
+  }
+  if (kind === 'dares') {
+    const done = new Set((await completions(ctx, coupleId)).map((c) => c.challengeId));
+    return (await dareDeck(ctx, coupleId)).map((c) => {
+      const liked = done.has(c._id), disliked = !!c.skippedBy?.length;
+      return { text: [c.title, c.description], show: c.description, liked, disliked, seen: liked || disliked };
+    });
+  }
+  const marks = await marksOf(ctx, coupleId);
+  return (await cards(ctx, coupleId)).map((p) => {
+    const mine = marks.filter((m) => m.positionId === p._id), disliked = !!p.skippedBy?.length;
+    const seen = disliked || mine.some((m) => m.wantToTry || m.tried);
+    return { text: [p.title, p.description], show: `${p.title}: ${p.description}`, liked: likedByBoth(mine), disliked, seen };
+  });
+}
+
+const lastJobs = (ctx: QueryCtx, coupleId: Id<'couples'>, kind: NaughtyKind) =>
+  ctx.db.query('aiJobs').withIndex('by_couple_kind_created', (q) => q.eq('coupleId', coupleId).eq('kind', kind)).order('desc').take(20);
+const open = (j: Doc<'aiJobs'>) => j.status === 'queued' || j.status === 'running';
+
+// Only card text goes into a prompt: never a name or place, and never a tip one of them typed (it could hold either).
+async function enqueue(ctx: MutationCtx, coupleId: Id<'couples'>, kind: NaughtyKind, items: Card[], manual: boolean) {
+  const pick = (f: (c: Card) => boolean) => items.filter((c) => !c.typed && f(c)).map((c) => c.show).slice(0, MAX_EXAMPLES);
+  await ctx.db.insert('aiJobs', {
+    kind, coupleId, manual, status: 'queued', attempts: 0, createdAt: Date.now(),
+    input: { liked: pick((c) => c.liked && !c.disliked), avoid: pick((c) => c.disliked) },
+  });
+}
+
+/** The daily top-up (ai.ts): one job per pool that is running low and has none waiting. */
+export async function refill(ctx: MutationCtx, coupleId: Id<'couples'>) {
+  for (const kind of NAUGHTY_KINDS) {
+    if ((await lastJobs(ctx, coupleId, kind)).some(open)) continue;
+    const items = await pool(ctx, coupleId, kind);
+    if (items.filter((c) => !c.seen).length < POOL_TARGET) await enqueue(ctx, coupleId, kind, items, false);
+  }
+}
+
+export const askForMore = mutation({
+  args: { kind: kindArg },
+  handler: async (ctx, { kind }) => {
+    const { coupleId } = await who(ctx);
+    if (!process.env.AI_WORKER_SECRET) throw new ConvexError('The AI box is not set up yet.');
+    const jobs = await lastJobs(ctx, coupleId, kind);
+    if (jobs.some(open)) throw new ConvexError('New ones are already on the way.');
+    const today = dublinDate(Date.now());
+    if (jobs.some((j) => j.manual && j.status !== 'failed' && dublinDate(j.createdAt) === today)) throw new ConvexError('You can ask once a day. Try again tomorrow.');
+    await enqueue(ctx, coupleId, kind, await pool(ctx, coupleId, kind), true);
+  },
+});
+
+// For the button: is a batch waiting, and when was the last one asked for. The input is never returned (it holds private marks).
+export const asked = query({
+  args: { kind: kindArg },
+  handler: async (ctx, { kind }) => {
+    const { coupleId } = await who(ctx);
+    const jobs = await lastJobs(ctx, coupleId, kind);
+    return { pending: jobs.some(open), askedAt: jobs.find((j) => j.manual && j.status !== 'failed')?.createdAt ?? null };
+  },
+});
+
+/** Saves a worker's reply (ai.ts). False when nothing in it was usable; repeats of cards already in the pool are dropped. */
+export async function saveAi(ctx: MutationCtx, coupleId: Id<'couples'>, kind: NaughtyKind, output: unknown): Promise<boolean> {
+  const items = parseItems(kind, output);
+  if (!items) return false;
+  const have = new Set((await pool(ctx, coupleId, kind)).flatMap((c) => c.text.map(sameKey)));
+  const fresh = (...text: string[]) => {
+    const keys = text.map(sameKey);
+    if (keys.some((k) => have.has(k))) return false;
+    keys.forEach((k) => have.add(k));
+    return true;
+  };
+  const ai = { coupleId, source: 'ai' as const };
+  if (kind === 'spicyTips') {
+    for (const t of items as TipItem[]) if (fresh(t.text)) await ctx.db.insert('tips', { pool: 'spicy', active: true, text: t.text, ...ai });
+  } else if (kind === 'dares') {
+    for (const d of items as DareItem[]) if (fresh(d.title, d.description)) await ctx.db.insert('challenges', { deck: 'naughty', category: 'ai', ...d, ...ai });
+  } else {
+    for (const p of items as PositionItem[]) if (fresh(p.title, p.description)) await ctx.db.insert('positions', { ...p, ...ai });
+  }
+  return true;
+}
+
 // Deletes everything naughty for a couple that has unpaired, 400 writes at a time, re-scheduling itself until done.
 const BATCH = 400;
 export const purge = internalMutation({
@@ -260,9 +404,12 @@ export const purge = internalMutation({
       async (n) => { const r = await ctx.db.query('naughtyMapEntries').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).take(n); for (const x of r) await ctx.db.delete(x._id); return r.length; },
       async (n) => { const r = await ctx.db.query('challengeCompletions').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).take(n); for (const x of r) await ctx.db.delete(x._id); return r.length; },
       async (n) => { const r = await ctx.db.query('positionMarks').withIndex('by_couple_position', (q) => q.eq('coupleId', coupleId)).take(n); for (const x of r) await ctx.db.delete(x._id); return r.length; },
+      async (n) => { const r = await ctx.db.query('challenges').withIndex('by_deck_couple', (q) => q.eq('deck', 'naughty').eq('coupleId', coupleId)).take(n); for (const x of r) await ctx.db.delete(x._id); return r.length; },
+      async (n) => { const r = await ctx.db.query('positions').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).take(n); for (const x of r) await ctx.db.delete(x._id); return r.length; },
+      async (n) => { const r = await ctx.db.query('aiJobs').withIndex('by_couple_kind_created', (q) => q.eq('coupleId', coupleId)).take(n); for (const x of r) await ctx.db.delete(x._id); return r.length; }, // stories' too
       async (n) => {
         let done = 0;
-        for (const t of (await ctx.db.query('tips').withIndex('by_pool', (q) => q.eq('pool', 'spicy')).take(500)).filter((t) => t.coupleId === coupleId).slice(0, n)) {
+        for (const t of await ctx.db.query('tips').withIndex('by_pool_couple', (q) => q.eq('pool', 'spicy').eq('coupleId', coupleId)).take(n)) {
           for (const v of await ctx.db.query('tipVotes').withIndex('by_tip_user', (q) => q.eq('tipId', t._id)).collect()) { await ctx.db.delete(v._id); done++; }
           await ctx.db.delete(t._id); done++;
         }

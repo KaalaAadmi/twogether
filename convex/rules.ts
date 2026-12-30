@@ -456,10 +456,12 @@ export const audioKeyOk = (coupleId: string, key: string) =>
 export const cleanDurationMs = (ms: number) => (Number.isFinite(ms) && ms >= 1000 ? Math.min(MAX_RECORD_S * 1000, Math.round(ms)) : null);
 /** Reading-aloud time at a calm 150 words a minute. */
 export const readSeconds = (text: string) => Math.round((text.trim().split(/\s+/).length / 150) * 60);
-export function storyPrompt(a: { names: [string, string]; memories: string[] }) {
+export function storyPrompt(a: { names: string[]; memories: string[] }, json = false) {
   const [x, y] = a.names;
   const mem = a.memories.length ? `Real things from their life you may weave in gently: ${a.memories.join('; ')}.` : '';
-  return `Write a calm bedtime story for a couple, ${x} and ${y}, to fall asleep to. Make them the two main characters, warm and gently funny. ${mem} Family-friendly only: no violence, no romance beyond hand-holding and hugs. Slow pace, soft imagery, about 900 words, ending peacefully with the characters drifting off to sleep. Reply with the title alone on the first line, then a blank line, then the story as plain paragraphs: no markdown, no notes.`;
+  return `Write a calm bedtime story for a couple, ${x} and ${y}, to fall asleep to. Make them the two main characters, warm and gently funny. ${mem} Family-friendly only: no violence, no romance beyond hand-holding and hugs. Slow pace, soft imagery, about 900 words, ending peacefully with the characters drifting off to sleep. ${json
+    ? 'Reply with JSON only: {"title":"...","text":"the story as plain paragraphs"}. No markdown, no notes.'
+    : 'Reply with the title alone on the first line, then a blank line, then the story as plain paragraphs: no markdown, no notes.'}`;
 }
 /** Splits the model's reply into title + body; null when it isn't usable. */
 export function parseStory(raw: string): { title: string; text: string } | null {

@@ -1,11 +1,11 @@
 // Run: node scripts/leak.check.ts
-// Naughty data may only be touched by naughty.ts, pairing.ts (unpair deletes it) and the schema, and only the naughty screens may
-// call it. So it cannot reach a widget, a notification, a log, Google Calendar or the offline outbox. Period data has the same rule
+// Naughty data may only be touched by naughty.ts, pairing.ts (unpair deletes it), the schema and the home AI box queue (ai.ts,
+// aiRules.ts), and only the naughty screens may call it. So it cannot reach a widget, a notification, a log, Google Calendar or the offline outbox. Period data has the same rule
 // for widgets and notifications.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 
-const ALLOWED = new Set(['naughty.ts', 'naughtySeed.ts', 'pairing.ts', 'schema.ts', 'notes.ts']);
+const ALLOWED = new Set(['naughty.ts', 'naughtySeed.ts', 'pairing.ts', 'schema.ts', 'notes.ts', 'ai.ts', 'aiRules.ts']);
 const TABLES = /['"](naughtyEntries|positions|positionMarks|naughtyMapEntries)['"]|deck:\s*['"]naughty['"]|spicy|visibility\s*===\s*['"]naughty['"]/;
 for (const f of readdirSync('convex').filter((f) => f.endsWith('.ts') && !ALLOWED.has(f))) {
   assert.ok(!TABLES.test(readFileSync(`convex/${f}`, 'utf8')), `${f} touches naughty data`);
@@ -20,7 +20,7 @@ const NAUGHTY_USE = /api\.naughty|internal\.naughty|from ['"][^'"]*\/naughty(See
 const app = files('src').filter((f) => !f.startsWith('src/app/naughty/'));
 assert.ok(app.includes('src/lib/outbox.ts') && app.includes('src/widgets/PostWidget.tsx') && app.includes('src/tasks/refresh.ts'), 'the scan must reach outbox, widgets and tasks');
 for (const f of app) assert.ok(!NAUGHTY_USE.test(read(f)), `${f} reaches naughty data`);
-for (const f of files('convex').filter((f) => !f.startsWith('convex/_generated/') && !['convex/naughty.ts', 'convex/naughtySeed.ts', 'convex/schema.ts', 'convex/pairing.ts'].includes(f))) {
+for (const f of files('convex').filter((f) => !f.startsWith('convex/_generated/') && !['convex/naughty.ts', 'convex/naughtySeed.ts', 'convex/schema.ts', 'convex/pairing.ts', 'convex/ai.ts'].includes(f))) {
   assert.ok(!NAUGHTY_USE.test(read(f)), `${f} reaches naughty data`);
 }
 assert.ok(!/naughty\.(?!purge)/.test(read('convex/pairing.ts').replace(/\/\/.*$/gm, '')), 'pairing.ts may only purge');
@@ -28,6 +28,8 @@ assert.ok(!/naughty\.(?!purge)/.test(read('convex/pairing.ts').replace(/\/\/.*$/
 // naughty.ts itself: nothing leaves it. No pushes, no Google, no logging, and the only thing it schedules is its own purge.
 const naughty = read('convex/naughty.ts');
 assert.ok(!/console\.|fetch\(|internal\.(?!naughty\.purge)/.test(naughty), 'naughty.ts sends or logs something');
+// The AI queue passes naughty cards to the home box only: it sends and logs nothing itself, and reads no naughty table.
+for (const f of ['convex/ai.ts', 'convex/aiRules.ts']) assert.ok(!/console\.|fetch\(|internal\.(?!ai\.)|query\('(positions|challenges|tips|naughty)/.test(read(f)), `${f} sends, logs or reads something`);
 // The map is typed in by hand: it never asks where the phone is.
 const map = read('src/app/naughty/map.tsx');
 assert.ok(!/expo-location|expo-maps|getCurrentPosition|LastKnownPosition|latitude|longitude/.test(map), 'the naughty map reads a location');

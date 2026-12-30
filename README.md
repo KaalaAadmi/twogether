@@ -117,6 +117,15 @@ Settings › Together (and a Home card) opens `src/app/together.tsx`, which list
 ## Note, list and goal colours
 Six pastels (`NOTE_COLORS` in `convex/rules.ts`), set from a swatch row (`NoteColors`) in the note and goal editors; the mockup editor has no picker, this is an addition. Unpair is batched (members removed first, naughty rows purged 400 at a time).
 
+## Home AI box (built, untested with a real model)
+Bedtime stories and new naughty cards are written by a model on your own box. The box **pulls** jobs, so it needs no open port: `tools/ai-worker/` polls `POST /ai/next` and posts to `POST /ai/result` (`convex/http.ts`, `Authorization: Bearer $AI_WORKER_SECRET`). Queue in `convex/ai.ts` (`aiJobs`), prompts and checks in `convex/aiRules.ts`, checked by `scripts/ai.check.ts`.
+
+- A job left running 10 minutes goes back in the queue; after 3 failed attempts it is `failed`. Offline box: jobs wait.
+- **Stories** only: with `LLM_API_KEY` set, Gemini writes one no worker has claimed within 2 minutes (one attempt; if that fails, the app says so). Naughty jobs never leave the box.
+- **Naughty cards:** topped up daily (04:00 UTC) while a pool has under 60 unseen, plus *Ask for new ones* (once a day per kind). Saved in the same tables as the built-in ones, marked `source: 'ai'`, seen only by that couple, deleted on unpair. *Not for us* (tips: *Skip*) hides one for you and tells the next prompt to avoid its like.
+- Naughty prompts contain card text only, never names, places or tips you typed, and only on signals you both see: tried, mutual matches, skipped. One person's *want to try* or *Love it* is never used. Story prompts do contain names and recent memory titles with their places, as before.
+- The content rules are in the prompt and in a word list that drops bad items; a word list is not a moderator.
+
 ## Naughty mode (built, untested on device)
 Long-press the "TwoGether" logo on Home (1.5 s), then biometrics every time. `src/app/naughty/*` (Pink graph, Notes, Dares, Map, Library, Tips) on the separate palette. `useLock.inside` is in memory only and is cleared on inactive/background, so the app never reopens into it. `convex/naughty.ts` is the only code that serves this data; `scripts/leak.check.ts` enforces that. Seed content (`convex/naughtySeed.ts`, suggestive not explicit) loads with `npx convex run naughty:seed` (already run on dev). Unpair (Settings → Account) deletes all of it.
 **Map**: places typed in by hand (country from a searchable list, optional city, date); the phone's location is never read and no coordinates are stored. Countries are shaded by how many entries they have, drawn offline in SVG from `src/lib/worldMap.ts` (generated from world-atlas / Natural Earth 50m; the list under the map also covers places with no shape).
@@ -139,7 +148,7 @@ Together › Bedtime stories. Stories are **text to read**. The list has the *Be
 
 **Record this story** (`story/record.tsx`) shows the text while you record, with re-take and preview. It saves an m4a to R2 and a `storyRecordings` row, one per person per story (a new one replaces it after asking), and sends your partner "{nickname} recorded "{title}" for you" (Settings › Notifications › **Story recordings**, on by default). A recorded story gets a play bar (`src/components/StoryPlayer.tsx`: speed, sleep timer, background playback) under the text. Stand-alone recordings made before this are under *Our recordings*. Unpair deletes recordings and their R2 objects.
 
-The library lives in `convex/storyLibrary.ts`; `npx convex run stories:seedLibrary` loads it into `libraryStories` (already done on dev; re-running only updates text; **run it again against prod before release**). Needs `LLM_API_KEY` on Convex (and optionally `LLM_MODEL`); 5 AI stories a day per couple. A new dev-client build is needed (`expo-audio`, `expo-keep-awake`).
+The library lives in `convex/storyLibrary.ts`; `npx convex run stories:seedLibrary` loads it into `libraryStories` (already done on dev; re-running only updates text; **run it again against prod before release**). AI stories are written by the home AI box (below); 5 a day per couple. A new dev-client build is needed (`expo-audio`, `expo-keep-awake`).
 
 ## Native config
 `app.json` has `ios.appleTeamId` (needed so `npx expo prebuild` keeps signing). `ios/` is generated, so after any plugin change run `npx expo prebuild --platform ios` then `npx expo run:ios`. The camera/photo usage strings only exist in builds made after that; an older install shows "missing NSCameraUsageDescription" until rebuilt. Prebuild also adds the Sign in with Apple entitlement; check signing on the rebuild.
@@ -202,5 +211,5 @@ Apple's own way to fetch a location by push with no interaction, even when the a
 10. **Google OAuth consent screen:** Publish app ("In production"), or Calendar tokens expire after 7 days.
 11. **Samsung:** Developer options + USB debugging for the install, then her first run including the battery steps. Make sure her tracker writes to Health Connect.
 12. **Soak test:** a week of normal life with both phones tracking. Settings → Background health shows the gaps.
-13. **Bedtime stories (AI):** `npx convex env set LLM_API_KEY <key>` (a Gemini key with billing credit).
+13. **AI box:** set `AI_WORKER_SECRET` and start the worker on your box (`tools/ai-worker/README.md`). Optional cloud fallback for stories: `npx convex env set LLM_API_KEY <key>` (a Gemini key with billing credit); leave it unset to keep everything at home.
 14. **Before any release:** remove the dev-only code listed above.

@@ -3,11 +3,11 @@
 import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
-import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
-import { me } from './calendar';
+import { internalAction, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { signGet } from './media';
 import { LIBRARY } from './storyLibrary';
 import { nameFor } from './push';
+import { CLOUD_AFTER_MS } from './aiRules';
 import { audioKeyOk, cleanDurationMs, GEN_PER_DAY, parseStory, readSeconds, storyPrompt } from './rules';
 import { memberOf, requireUser } from './users';
 
@@ -171,53 +171,69 @@ export const purge = internalMutation({
   },
 });
 
-// What the prompt needs, plus how many AI stories the couple already made today.
-export const genCtx = internalQuery({
-  args: { userId: v.id('users'), coupleId: v.id('couples') },
-  handler: async (ctx, { userId, coupleId }) => {
-    const user = await ctx.db.get(userId);
-    const member = await memberOf(ctx, userId);
-    const other = (await ctx.db.query('coupleMembers').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).collect()).find((m) => m.userId !== userId);
-    const partner = other && (await ctx.db.get(other.userId));
-    const first = (s?: string) => s?.trim().split(/\s+/)[0] ?? '';
-    const recent = await ctx.db.query('stories').withIndex('by_couple_time', (q) => q.eq('coupleId', coupleId).gte('createdAt', Date.now() - 86_400_000)).collect();
-    const mems = await ctx.db.query('memories').withIndex('by_couple_date', (q) => q.eq('coupleId', coupleId)).order('desc').take(5);
-    return {
-      names: [first(user?.name) || 'You', member?.partnerNickname ?? (first(partner?.name) || 'your partner')] as [string, string],
-      memories: mems.map((m) => (m.placeName ? `${m.title} at ${m.placeName}` : m.title)),
-      today: recent.filter((s) => s.kind === 'generated').length,
-    };
+// AI stories are jobs for the worker on the home AI box (ai.ts). With LLM_API_KEY set, Gemini writes the ones it
+// hasn't claimed after two minutes.
+const storyJobs = (ctx: QueryCtx, coupleId: Id<'couples'>) =>
+  ctx.db.query('aiJobs').withIndex('by_couple_kind_created', (q) => q.eq('coupleId', coupleId).eq('kind', 'story')).order('desc').take(50);
+
+// The newest one, for "Writing your story…".
+export const writing = query({
+  args: {},
+  handler: async (ctx) => {
+    const { coupleId } = await who(ctx);
+    const [job] = await storyJobs(ctx, coupleId);
+    return job ? { _id: job._id, status: job.status, storyId: job.storyId ?? null } : null;
   },
 });
 
-export const saveGenerated = internalMutation({
-  args: { coupleId: v.id('couples'), userId: v.id('users'), title: v.string(), text: v.string() },
-  handler: async (ctx, a): Promise<Id<'stories'>> =>
-    ctx.db.insert('stories', { coupleId: a.coupleId, kind: 'generated', title: a.title, text: a.text, seconds: readSeconds(a.text), createdBy: a.userId, createdAt: Date.now() }),
+export const generate = mutation({
+  args: {},
+  handler: async (ctx): Promise<Id<'aiJobs'>> => {
+    const { user, member, coupleId } = await who(ctx);
+    const cloud = !!process.env.LLM_API_KEY;
+    if (!cloud && !process.env.AI_WORKER_SECRET) throw new ConvexError('Story writing is not set up yet.');
+    const jobs = await storyJobs(ctx, coupleId);
+    const open = jobs.find((j) => j.status === 'queued' || j.status === 'running');
+    if (open) return open._id; // one at a time, whoever asked
+    const now = Date.now();
+    if (jobs.filter((j) => j.status !== 'failed' && j.createdAt > now - 86_400_000).length >= GEN_PER_DAY) throw new ConvexError('That’s enough stories for today. Try again tomorrow.');
+    const other = (await ctx.db.query('coupleMembers').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).take(2)).find((m) => m.userId !== user._id);
+    const partner = other && (await ctx.db.get(other.userId));
+    const first = (s?: string) => s?.trim().split(/\s+/)[0] ?? '';
+    const mems = await ctx.db.query('memories').withIndex('by_couple_date', (q) => q.eq('coupleId', coupleId)).order('desc').take(5);
+    const input = {
+      names: [first(user.name) || 'You', member.partnerNickname ?? (first(partner?.name) || 'your partner')],
+      memories: mems.map((m) => (m.placeName ? `${m.title} at ${m.placeName}` : m.title)),
+    };
+    const id = await ctx.db.insert('aiJobs', { kind: 'story', coupleId, userId: user._id, input, status: 'queued', attempts: 0, createdAt: now });
+    if (cloud) await ctx.scheduler.runAfter(CLOUD_AFTER_MS, internal.stories.cloudWrite, { id });
+    return id;
+  },
 });
 
-// Needs LLM_API_KEY on Convex (a Google AI Studio / Gemini key); LLM_MODEL overrides the default model.
-// ponytail: Gemini only, one attempt, no streaming (the phone waits ~20 s). Add a provider switch or streaming if that ever hurts.
-export const generate = action({
-  args: {},
-  handler: async (ctx): Promise<Id<'stories'>> => {
-    const w = await me(ctx);
+// The fallback. LLM_MODEL overrides the default model.
+// shortcut: Gemini only, one attempt. If it fails the job is failed and the app offers another try.
+export const cloudWrite = internalAction({
+  args: { id: v.id('aiJobs') },
+  handler: async (ctx, { id }): Promise<void> => {
     const key = process.env.LLM_API_KEY;
-    if (!key) throw new ConvexError('Story writing is not set up yet.');
-    const g = await ctx.runQuery(internal.stories.genCtx, { userId: w.userId, coupleId: w.coupleId });
-    if (g.today >= GEN_PER_DAY) throw new ConvexError('That’s enough stories for today. Try again tomorrow.');
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${process.env.LLM_MODEL ?? 'gemini-flash-latest'}:generateContent`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({ contents: [{ parts: [{ text: storyPrompt(g) }] }], generationConfig: { maxOutputTokens: 8192 } }),
-    });
-    if (!res.ok) {
-      console.error('story LLM', res.status, (await res.text()).slice(0, 300)); // the key is never in the body
-      throw new ConvexError(res.status === 402 || res.status === 429 ? 'The story writer is out of credit or over its limit. Check the Gemini billing.' : res.status === 401 || res.status === 403 ? 'The story writer’s key was refused.' : 'The story writer is busy. Try again in a minute.');
+    const input = await ctx.runMutation(internal.ai.claimForCloud, { id, hasKey: !!key });
+    if (!input || !key) return;
+    let story: { title: string; text: string } | null = null;
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${process.env.LLM_MODEL ?? 'gemini-flash-latest'}:generateContent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({ contents: [{ parts: [{ text: storyPrompt({ names: input.names ?? [], memories: input.memories ?? [] }) }] }], generationConfig: { maxOutputTokens: 8192 } }),
+      });
+      if (!res.ok) console.error('story LLM', res.status, (await res.text()).slice(0, 300)); // the key is never in the body
+      else {
+        const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+        story = parseStory(body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '');
+      }
+    } catch (e) {
+      console.error('story LLM', String(e));
     }
-    const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-    const story = parseStory(body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '');
-    if (!story) throw new ConvexError('The story came out wrong. Try again.');
-    return ctx.runMutation(internal.stories.saveGenerated, { coupleId: w.coupleId, userId: w.userId, ...story });
+    await ctx.runMutation(internal.ai.complete, { id, ok: !!story, ...(story ? { output: JSON.stringify(story) } : { error: 'cloud writer failed' }) });
   },
 });

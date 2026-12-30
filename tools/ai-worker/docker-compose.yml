@@ -1,0 +1,11 @@
+# Add the `ai-worker` service to the compose file that runs your model, or run this one on its own.
+services:
+  ai-worker:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    # Model on the host (not in compose)? Set LLM_BASE_URL=http://host.docker.internal:11434/v1; this line makes that name work on Linux.
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    # Model in the same compose file instead? Set LLM_BASE_URL=http://ollama:11434/v1 and add:
+    # depends_on: [ollama]
