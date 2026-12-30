@@ -1,6 +1,6 @@
 // Run: node scripts/ai.check.ts — the home AI box: what a reply must look like, when a job is retried, when the cloud takes over.
 import assert from 'node:assert/strict';
-import { afterFailure, allowed, cloudFallbackDue, CLOUD_AFTER_MS, isStale, naughtyPrompt, parseItems, parseStoryJson, sameKey, sameString, STALE_MS } from '../convex/aiRules.ts';
+import { afterFailure, allowed, cloudFallbackDue, CLOUD_AFTER_MS, isStale, likedByBoth, naughtyPrompt, parseItems, parseStoryJson, sameKey, sameString, STALE_MS } from '../convex/aiRules.ts';
 
 // stories
 const text = 'Once upon a time. '.repeat(20);
@@ -42,6 +42,18 @@ assert.notEqual(sameKey('Ice'), sameKey('Feathers'));
 const p = naughtyPrompt('dares', { liked: ['Slow dance'], avoid: ['Ice and feathers'] });
 assert.ok(p.includes('- Slow dance') && p.includes('Avoid things like these:\n- Ice and feathers') && p.includes('{"items":'));
 assert.ok(!naughtyPrompt('spicyTips', {}).includes('Avoid things like these'));
+
+// privacy: one partner's "want to try" never reaches a prompt
+const want = (userId: string) => ({ userId, wantToTry: true, tried: false });
+const library = [
+  { show: 'Secret wish', marks: [want('a'), { userId: 'b', wantToTry: false, tried: false }] },
+  { show: 'Same person twice', marks: [want('a'), want('a')] },
+  { show: 'Mutual match', marks: [want('a'), want('b')] },
+  { show: 'Tried it', marks: [{ userId: 'b', wantToTry: false, tried: true }] },
+];
+const sent = naughtyPrompt('positions', { liked: library.filter((c) => likedByBoth(c.marks)).map((c) => c.show) });
+assert.ok(!sent.includes('Secret wish') && !sent.includes('Same person twice'));
+assert.ok(sent.includes('- Mutual match') && sent.includes('- Tried it'));
 
 // retries: a job left running over 10 minutes comes back, three attempts in all
 const now = 1_000_000_000;

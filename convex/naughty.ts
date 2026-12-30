@@ -5,7 +5,7 @@ import { internal } from './_generated/api';
 import { cleanPlace } from './countries';
 import type { Doc, Id } from './_generated/dataModel';
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
-import { NAUGHTY_KINDS, POOL_TARGET, parseItems, sameKey, type DareItem, type NaughtyKind, type PositionItem, type TipItem } from './aiRules';
+import { likedByBoth, NAUGHTY_KINDS, POOL_TARGET, parseItems, sameKey, type DareItem, type NaughtyKind, type PositionItem, type TipItem } from './aiRules';
 import { CHALLENGES, POSITIONS, TIPS } from './naughtySeed';
 import { addDays, dublinDate, validDate } from './rules';
 import { memberOf, requireUser } from './users';
@@ -307,7 +307,8 @@ async function pool(ctx: QueryCtx, coupleId: Id<'couples'>, kind: NaughtyKind): 
     const out: Card[] = [];
     for (const t of await spicyTips(ctx, coupleId)) {
       const votes = await ctx.db.query('tipVotes').withIndex('by_tip_user', (q) => q.eq('tipId', t._id)).take(10);
-      out.push({ text: [t.text], show: t.text, typed: !!t.createdBy, seen: votes.length > 0, liked: votes.some((x) => x.vote > 0), disliked: votes.some((x) => x.vote < 0) });
+      // "Love it" is private to whoever tapped it, so no tip is ever quoted as liked.
+      out.push({ text: [t.text], show: t.text, typed: !!t.createdBy, seen: votes.length > 0, liked: false, disliked: votes.some((x) => x.vote < 0) });
     }
     return out;
   }
@@ -320,8 +321,9 @@ async function pool(ctx: QueryCtx, coupleId: Id<'couples'>, kind: NaughtyKind): 
   }
   const marks = await marksOf(ctx, coupleId);
   return (await cards(ctx, coupleId)).map((p) => {
-    const liked = marks.some((m) => m.positionId === p._id && (m.wantToTry || m.tried)), disliked = !!p.skippedBy?.length;
-    return { text: [p.title, p.description], show: `${p.title}: ${p.description}`, liked, disliked, seen: liked || disliked };
+    const mine = marks.filter((m) => m.positionId === p._id), disliked = !!p.skippedBy?.length;
+    const seen = disliked || mine.some((m) => m.wantToTry || m.tried);
+    return { text: [p.title, p.description], show: `${p.title}: ${p.description}`, liked: likedByBoth(mine), disliked, seen };
   });
 }
 

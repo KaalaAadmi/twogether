@@ -123,7 +123,7 @@ Bedtime stories and new naughty cards are written by a model on your own box. Th
 - A job left running 10 minutes goes back in the queue; after 3 failed attempts it is `failed`. Offline box: jobs wait.
 - **Stories** only: with `LLM_API_KEY` set, Gemini writes one no worker has claimed within 2 minutes (one attempt; if that fails, the app says so). Naughty jobs never leave the box.
 - **Naughty cards:** topped up daily (04:00 UTC) while a pool has under 60 unseen, plus *Ask for new ones* (once a day per kind). Saved in the same tables as the built-in ones, marked `source: 'ai'`, seen only by that couple, deleted on unpair. *Not for us* (tips: *Skip*) hides one for you and tells the next prompt to avoid its like.
-- Naughty prompts contain card text only (liked / skipped), never names, places or tips you typed. Story prompts do contain names and recent memory titles with their places, as before.
+- Naughty prompts contain card text only, never names, places or tips you typed, and only on signals you both see: tried, mutual matches, skipped. One person's *want to try* or *Love it* is never used. Story prompts do contain names and recent memory titles with their places, as before.
 - The content rules are in the prompt and in a word list that drops bad items; a word list is not a moderator.
 
 ## Naughty mode (built, untested on device)

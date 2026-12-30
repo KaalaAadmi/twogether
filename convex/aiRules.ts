@@ -25,6 +25,9 @@ export function sameString(a: string, b: string) {
 }
 
 // ---------- prompts ----------
+/** May this card be quoted as liked? Only on what both partners can already see: tried, or a mutual match. One person's "want to try" is private. */
+export const likedByBoth = (marks: { userId: string; wantToTry: boolean; tried: boolean }[]) =>
+  marks.some((m) => m.tried) || new Set(marks.filter((m) => m.wantToTry).map((m) => m.userId)).size > 1;
 const ASK: Record<NaughtyKind, string> = {
   spicyTips: `${BATCH} short flirty tips (under 200 characters each). JSON: {"items":[{"text":"..."}]}`,
   dares: `${BATCH} playful dares. "context" is "together", "apart" (long distance) or "either". Title under 80 characters, description under 300. JSON: {"items":[{"title":"...","description":"...","context":"together"}]}`,

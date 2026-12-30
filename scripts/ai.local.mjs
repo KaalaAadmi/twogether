@@ -134,7 +134,9 @@ await assert.rejects(ada.mutation(api.naughty.askForMore, { kind: 'dares' }), /o
 await ada.mutation(api.naughty.skipDare, { id: dare._id });
 assert.ok(!(await ada.query(api.naughty.dares, {})).some((d) => d.ai));
 assert.ok((await bo.query(api.naughty.dares, {})).some((d) => d.ai));
-await ada.mutation(api.naughty.mark, { positionId: card._id, wantToTry: true });
+await ada.mutation(api.naughty.mark, { positionId: card._id, tried: true });
+const wished = (await ada.query(api.naughty.positions, {})).find((p) => !p.ai);
+await ada.mutation(api.naughty.mark, { positionId: wished._id, wantToTry: true }); // only Ada: private
 step('once a day; "Not for us" hides it for me only');
 
 // The daily top-up, then the same cards again: deduped, and the dislikes and likes are in the prompts.
@@ -147,6 +149,7 @@ await until('daily jobs', async () => {
 });
 assert.ok(jobs.some((j) => j.kind === 'dares' && j.prompt.includes('Avoid things like these:\n- No phones for an hour.')));
 assert.ok(jobs.some((j) => j.kind === 'positions' && j.prompt.includes('Lazy Sunday: Side by side')));
+assert.ok(!jobs.some((j) => j.prompt.includes(wished.description)), 'a one-sided want reached a prompt');
 const before = (await ada.query(api.naughty.positions, {})).length;
 const mine = jobs.find((j) => j.kind === 'positions' && j.input.liked.length);
 assert.equal((await (await post('/ai/result', { id: mine.id, ok: true, output: REPLIES.positions })).json()).result, 'saved');
