@@ -5,24 +5,55 @@ import { tokenCache } from '@clerk/expo/token-cache';
 import { api } from '@convex/_generated/api';
 import { ConvexReactClient, useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { ConvexProviderWithClerk } from 'convex/react-clerk';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import * as Linking from 'expo-linking';
+import * as Location from 'expo-location';
+import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
-import { ActivityIndicator, useColorScheme, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Platform, useColorScheme, View } from 'react-native';
 
 import { LockGate } from '@/lib/lock';
 import { useSetup } from '@/lib/setup';
+import { setKeyRenewer } from '@/lib/device';
 import { replayOutbox } from '@/lib/outbox';
 import { registerPush } from '@/lib/push';
-import { useLiveAccuracy, useLiveActivity } from '@/lib/live';
-import { toGlance, useWidgetSync } from '@/lib/widget';
-import { syncGeofences } from '@/tasks/geofence';
-import { startTracking } from '@/tasks/location';
-import { useRefreshOnTap } from '@/tasks/refresh';
+import { resendLiveTokens, useLiveAccuracy, useLiveActivity } from '@/lib/live';
+import { clearWidget, toGlance, useWidgetSync } from '@/lib/widget';
+import { stopSharing } from '@/lib/teardown';
+import { startHeartbeat } from '@/tasks/heartbeat';
+import { applyTracking, sendFreshFix, startTracking } from '@/tasks/location';
+import { useShareOnTap } from '@/tasks/refresh';
+import { resumeRegions, syncGeofences } from '@/tasks/regions';
 import { palette, people, ThemeVars } from '@/lib/theme';
 
 const convex = new ConvexReactClient(process.env.EXPO_PUBLIC_CONVEX_URL!);
 const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY!;
+
+// A widget tap opens twogether://post/<id>. While locked or loading that route is closed and the router drops the link, so keep it.
+function useOpenPostAfterUnlock(open: boolean) {
+  const [waiting, setWaiting] = useState<{ id: string }>(); // an object, so the same post tapped again counts
+  const opened = useRef<object>(undefined);
+  const openNow = useRef(open);
+  useEffect(() => {
+    openNow.current = open;
+  });
+  useEffect(() => {
+    const take = (url: string | null) => {
+      const id = url?.match(/\/\/post\/(\w+)/)?.[1];
+      if (id) setWaiting({ id });
+    };
+    Linking.getInitialURL().then(take, () => {});
+    const sub = Linking.addEventListener('url', (e) => {
+      if (!openNow.current) take(e.url);
+    });
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    if (!open || !waiting || opened.current === waiting) return;
+    opened.current = waiting;
+    router.navigate({ pathname: '/post/[id]', params: { id: waiting.id } }); // navigate, so it is not stacked twice
+  }, [open, waiting]);
+}
 
 function Routes() {
   const { isAuthenticated, isLoading } = useConvexAuth();
@@ -36,21 +67,63 @@ function Routes() {
   const ready = !!me?.member && setupDone && lockOk;
   const setToken = useMutation(api.push.setToken);
   const places = useQuery(api.places.mine, ready ? {} : 'skip');
-  useRefreshOnTap();
+  useShareOnTap();
   const pair = useQuery(api.locations.pair, ready ? {} : 'skip');
   useWidgetSync(pair?.partner && pair.distanceM != null ? toGlance({ name: pair.nickname ?? me?.partner?.name ?? 'Your partner', distanceM: pair.distanceM, at: pair.partner.recordedAt, place: pair.partner.placeName }) : null);
   const live = useQuery(api.live.status, ready ? {} : 'skip');
   const setLiveTokens = useMutation(api.live.setTokens);
   useLiveAccuracy(!!live?.mine);
-  useLiveActivity(ready ? (live === undefined ? undefined : (live?.theirs ?? null)) : undefined, pair?.nickname ?? me?.partner?.name ?? 'Your partner', setLiveTokens);
+  useLiveActivity(ready ? (live === undefined ? undefined : (live?.theirs ?? null)) : undefined, pair?.nickname ?? me?.partner?.name ?? 'Your partner', setLiveTokens, ready);
+
+  // While this phone may register itself, a key the server rejects is replaced (src/lib/rekey.ts).
+  const register = useMutation(api.devices.register);
+  useEffect(() => {
+    if (!ready) return;
+    setKeyRenewer(async () => {
+      const key = await register({ platform: Platform.OS === 'ios' ? 'ios' : 'android' });
+      registerPush(setToken).catch(() => {}); // the new device row has no push token yet
+      resendLiveTokens(); // nor the Live Activity tokens
+      return key;
+    });
+    return () => setKeyRenewer(null);
+  }, [ready, register, setToken]);
 
   // Idempotent. Restarts tracking after a reinstall-less relaunch; permission loss just throws and is ignored.
   useEffect(() => {
     if (!ready) return;
     startTracking().catch(() => {});
+    startHeartbeat().catch(() => {});
     registerPush(setToken).catch(() => {});
     replayOutbox(convex).catch(() => {});
   }, [ready, setToken]);
+
+  // At launch and on every return to the app: permissions may have changed in Settings, and someone holding the phone
+  // is a cheap moment to get a fix. Face ID and permission dialogs also count as a return, so only one fix runs at a time.
+  useEffect(() => {
+    if (!ready) return;
+    let fixing = false;
+    const wake = async () => {
+      // Never skipped: both are serialised, and "Always" may have been granted while the last fix was still running.
+      if ((await Location.getBackgroundPermissionsAsync()).granted) await Promise.allSettled([applyTracking(), resumeRegions()]);
+      if (fixing || !(await Location.getForegroundPermissionsAsync()).granted) return;
+      fixing = true;
+      await sendFreshFix('foreground').finally(() => (fixing = false));
+    };
+    const run = () => void wake().catch(() => {});
+    run();
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && run());
+    return () => sub.remove();
+  }, [ready]);
+
+  // The partner may have unpaired from their phone: stop reporting from this one too.
+  const unpaired = !!me && !me.member;
+  useEffect(() => {
+    if (!unpaired) return;
+    stopSharing();
+    clearWidget().catch(() => {}); // nothing of theirs stays on the home screen
+  }, [unpaired]);
+
+  useOpenPostAfterUnlock(isAuthenticated && !!me?.member && setupDone && lockOk);
 
   // Keeps the watched regions equal to my saved places.
   useEffect(() => {
@@ -116,6 +189,9 @@ function Routes() {
         <Stack.Screen name="naughty" options={{ animation: 'fade' }} />
         <Stack.Screen name="moment/new" options={{ headerShown: true, title: 'New moment' }} />
         <Stack.Screen name="moment/[id]" options={{ headerShown: true, title: '' }} />
+        <Stack.Screen name="post/new" options={{ headerShown: true, title: 'For their widget' }} />
+        <Stack.Screen name="post/[id]" options={{ headerShown: true, title: '' }} />
+        <Stack.Screen name="cycle" options={{ headerShown: true, title: 'Period sharing' }} />
         <Stack.Screen name="unpair" options={{ headerShown: true, title: 'Unpair' }} />
         <Stack.Screen name="places" options={{ headerShown: true, title: 'My places' }} />
         <Stack.Screen name="partner" options={{ headerShown: true, title: '' }} />
@@ -132,7 +208,7 @@ function Routes() {
         <Stack.Screen name="memory/[id]" options={{ headerShown: true, title: '' }} />
         <Stack.Screen name="stories" options={{ headerShown: true, title: 'Bedtime stories' }} />
         <Stack.Screen name="story/[id]" />
-        <Stack.Screen name="story/record" options={{ headerShown: true, title: 'Record a story' }} />
+        <Stack.Screen name="story/record" options={{ headerShown: true, title: 'Record this story' }} />
       </Stack.Protected>
       {/* Also opened from first run, so these only need a pairing, not a finished setup. */}
       <Stack.Protected guard={isAuthenticated && lockOk && paired}>

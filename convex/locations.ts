@@ -14,19 +14,22 @@ export const pair = query({
     const theirs = rows.find((r) => r.userId !== user._id) ?? null;
     const places = theirs ? await ctx.db.query('places').withIndex('by_user', (q) => q.eq('userId', theirs.userId)).collect() : [];
     // Name of the saved place they are inside, if any (their own places only, per PRD).
+    const partner = (await ctx.db.query('coupleMembers').withIndex('by_couple', (q) => q.eq('coupleId', member.coupleId)).take(2)).find((m) => m.userId !== user._id);
     const at = theirs ? places.find((p) => haversineM(p, theirs) <= p.radiusM) : undefined;
     const other = theirs && (await ctx.db.query('devices').withIndex('by_user', (q) => q.eq('userId', theirs.userId)).first());
     return {
       platform: other?.platform ?? null,
-      partner: theirs && { lat: theirs.lat, lng: theirs.lng, battery: theirs.battery, charging: theirs.charging, recordedAt: theirs.recordedAt, placeName: at?.name ?? null, mood: theirs.mood ?? null },
+      partner: theirs && { lat: theirs.lat, lng: theirs.lng, battery: theirs.battery, charging: theirs.charging, recordedAt: theirs.recordedAt, placeName: at?.name ?? null, stillSince: theirs.stillSince ?? null },
       me: mine && { lat: mine.lat, lng: mine.lng, recordedAt: mine.recordedAt },
       distanceM: mine && theirs ? haversineM(mine, theirs) : null,
       nickname: member.partnerNickname ?? null,
+      // Outside `partner`: a mood doesn't depend on a location having arrived.
+      mood: (partner && (await ctx.db.get(partner.userId))?.mood) ?? null,
     };
   },
 });
 
-// Partner detail: the last three updates, when she got to the place she is at, and today's arrivals and departures (names only).
+// Partner detail: the last three updates, and today's arrivals and departures (names only).
 export const partnerDetail = query({
   args: {},
   handler: async (ctx) => {
@@ -44,7 +47,6 @@ export const partnerDetail = query({
     return {
       recent: pts.map((p) => p.recordedAt),
       today: list.filter((e) => dublinDate(e.at) === today).reverse(),
-      lastEnter: list.find((e) => e.kind === 'enter') ?? null,
     };
   },
 });

@@ -26,6 +26,9 @@ export function cleanNickname(s: string): string | null {
   return n >= 1 && n <= 20 ? t : null;
 }
 
+// ---------- mood ----------
+export const MOODS = ['😊', '🥰', '😴', '😮‍💨', '🤒', '🎉'];
+
 // ---------- device upload key ----------
 export const newUploadKey = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -36,7 +39,9 @@ export async function sha256Hex(s: string): Promise<string> {
 }
 
 // ---------- location uploads (untrusted input from the background task) ----------
-export type Point = { lat: number; lng: number; accuracyM: number; recordedAt: number; battery?: number; charging?: boolean };
+export const TRIGGERS = ['heartbeat', 'move', 'refresh', 'live', 'geofence', 'foreground', 'slc', 'visit-arrive', 'visit-depart', 'region-exit'] as const;
+export type Trigger = (typeof TRIGGERS)[number];
+export type Point = { lat: number; lng: number; accuracyM: number; recordedAt: number; battery?: number; charging?: boolean; trigger?: Trigger; arrivedAt?: number; departedAt?: number };
 const MAX_POINTS = 200;
 const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 
@@ -52,6 +57,12 @@ export function parsePoints(body: unknown, now: number): Point[] | null {
     const pt: Point = { lat: p.lat, lng: p.lng, accuracyM: p.accuracyM, recordedAt: p.recordedAt };
     if (num(p.battery) && p.battery >= 0 && p.battery <= 100) pt.battery = Math.round(p.battery);
     if (typeof p.charging === 'boolean') pt.charging = p.charging;
+    if (TRIGGERS.includes(p.trigger as Trigger)) pt.trigger = p.trigger as Trigger;
+    // iOS visit times. One that is in this point's future or older than the longest visit we'd believe is dropped, not the point.
+    for (const k of ['arrivedAt', 'departedAt'] as const) {
+      const t = p[k];
+      if (num(t) && t <= p.recordedAt + 5 * 60_000 && t >= p.recordedAt - 7 * 24 * 60 * 60_000) pt[k] = t;
+    }
     out.push(pt);
   }
   return out;
@@ -64,6 +75,45 @@ export function haversineM(a: { lat: number; lng: number }, b: { lat: number; ln
   const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
 }
+
+// ---------- staying put ----------
+export const STILL_M = 100;
+export type Still = { lat: number; lng: number; since: number };
+/**
+ * Where the phone has been staying and since when. Each point is compared with the ANCHOR (where the stay began), not the previous
+ * point, so a slow walk in small steps still moves on. `points` must be in time order.
+ */
+export function stillAfter(prev: Still | undefined, points: { lat: number; lng: number; recordedAt: number; trigger?: Trigger; arrivedAt?: number }[]): Still | undefined {
+  let s = prev;
+  for (const p of points) {
+    // iOS knows when a visit began, often minutes before it tells us.
+    if (p.trigger === 'visit-arrive' && p.arrivedAt !== undefined) s = { lat: p.lat, lng: p.lng, since: p.arrivedAt };
+    else if (!s || haversineM(s, p) > STILL_M) s = { lat: p.lat, lng: p.lng, since: p.recordedAt };
+  }
+  return s;
+}
+
+// ---------- distance notification ----------
+export const PING_M = 100;
+export const PING_MS = 15 * 60_000;
+export type Ping = { distanceM: number; at: number; place: string | null };
+/** Wake her phone only when there is something new to show: 100 m of change, 15 min of silence, or a different place name. */
+export const shouldPing = (last: Ping | undefined, next: Ping) =>
+  !last || Math.abs(next.distanceM - last.distanceM) >= PING_M || next.at - last.at >= PING_MS || next.place !== last.place;
+
+// ---------- "Update" requests ----------
+export const REFRESH_GAP_MS = 30_000;
+export const REFRESH_PER_HOUR = 20;
+/** `sentAt` = when this person's earlier requests were made. The cap keeps Apple from throttling our silent pushes. */
+export const refreshAllowed = (sentAt: number[], now: number): 'ok' | 'gap' | 'cap' =>
+  sentAt.some((t) => now - t < REFRESH_GAP_MS) ? 'gap' : sentAt.filter((t) => now - t < HOUR_MS).length >= REFRESH_PER_HOUR ? 'cap' : 'ok';
+
+// ---------- arrive / leave ----------
+/**
+ * The OS reports every region's current state each time regions are registered, not only real crossings.
+ * Only a change from a known state is news.
+ */
+export const isCrossing = (before: string | null | undefined, now: 'enter' | 'exit') => !!before && before !== now;
 
 // ---------- met detection (PRD "Met detection") ----------
 export const TOGETHER_M = 150;
@@ -276,6 +326,10 @@ export function cleanMilestone(a: { title: string; date: string }): { title: str
   return { title, date: a.date };
 }
 
+// Countdown pushes go out a week before, the day before and on the day. Null = nothing to send.
+export const countdownText = (days: number, title: string) =>
+  days === 0 ? `Today: ${title}` : days === 1 || days === 7 ? `${days} day${days === 1 ? '' : 's'} to ${title}` : null;
+
 // Next time this date falls on or after `today` (YYYY-MM-DD), or null if a one-off has passed. 29 Feb lands on 28 Feb in other years.
 export function nextOccurrence(date: string, yearly: boolean, today: string): { date: string; days: number } | null {
   let next = date;
@@ -323,6 +377,41 @@ export function cleanMoment(
   return { ...(caption && { caption }), ...(placeName && { placeName }) };
 }
 
+// A widget post: a photo or doodle (one uploaded picture) or a short note. Never both.
+export function cleanPost(coupleId: string, a: { kind: 'photo' | 'note' | 'doodle'; text?: string; mediaKey?: string }): { text?: string; mediaKey?: string } | string {
+  if (a.kind === 'note') {
+    const text = a.text?.trim() ?? '';
+    return !text || [...text].length > 140 || a.mediaKey ? 'A note is 1 to 140 characters' : { text };
+  }
+  return a.mediaKey && keyOk(coupleId, a.mediaKey, false) ? { mediaKey: a.mediaKey } : 'Bad picture';
+}
+
+// ---------- period sharing ----------
+export type Period = { startDate: string; endDate: string; flow?: string };
+const FLOW = ['', 'light', 'medium', 'heavy']; // Health Connect's 0 (unknown) to 3
+
+/** Periods with the heaviest flow logged on any of their days. */
+export function periodsFrom(periods: { startDate: string; endDate: string }[], flows: { date: string; flow: number }[]): Period[] {
+  return periods.map((p) => {
+    const most = FLOW[Math.max(0, ...flows.filter((f) => f.date >= p.startDate && f.date <= p.endDate).map((f) => f.flow))];
+    return { ...p, ...(most && { flow: most }) };
+  });
+}
+/** What the server keeps from an upload: real dates, oldest first, flow only when it is being shared. */
+export function cleanPeriods(rows: Period[], keepFlow: boolean): Period[] {
+  return rows
+    .filter((p) => validDate(p.startDate) && validDate(p.endDate) && p.endDate >= p.startDate)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate))
+    .slice(-30)
+    .map((p) => ({ startDate: p.startDate, endDate: p.endDate, ...(keepFlow && FLOW.includes(p.flow ?? '') && p.flow && { flow: p.flow }) }));
+}
+/** Next start from the average of her last six cycles. Gaps outside 15-60 days are missed or doubled entries. Null with no full cycle yet. */
+export function predictPeriod(starts: string[]): string | null {
+  const s = [...starts].sort();
+  const gaps = s.slice(1).map((d, i) => Math.round((Date.parse(d) - Date.parse(s[i])) / 86_400_000)).filter((n) => n >= 15 && n <= 60).slice(-6);
+  return gaps.length ? addDays(s[s.length - 1], Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length)) : null;
+}
+
 // Note card colours (pastels from the mockup). Stored as the hex; anything not in this list is refused.
 export const NOTE_COLORS = ['#FFF1CF', '#E7EBFC', '#FBE4E8', '#DDF1E5', '#F1E4F7', '#FFE5D6'];
 
@@ -358,18 +447,14 @@ export function liveCard(a: { name: string; dest: string; distanceM: number; eta
   };
 }
 
-// Bedtime stories. Recorded ones are `<coupleId>/<uuid>.m4a` in R2; AI ones are text, read aloud on the phone.
+// Bedtime stories are text to read; a recording of one is `<coupleId>/<uuid>.m4a` in R2.
 export const GEN_PER_DAY = 5;       // AI stories per couple per day: stops a stuck button from running up the LLM bill
 export const MAX_RECORD_S = 20 * 60;
 export const audioKeyOk = (coupleId: string, key: string) =>
   key.startsWith(`${coupleId}/`) && /^[0-9a-f-]{36}\.m4a$/.test(key.slice(coupleId.length + 1));
-export function cleanStory(a: { title: string; seconds: number }): { title: string; seconds: number } | string {
-  const title = a.title.trim().slice(0, 80);
-  if (!title) return 'Give it a title';
-  if (!Number.isFinite(a.seconds) || a.seconds < 1) return 'Nothing recorded';
-  return { title, seconds: Math.min(MAX_RECORD_S, Math.round(a.seconds)) };
-}
-/** Read-aloud length at a calm 150 words a minute. */
+/** A recording's length, capped; null when nothing usable was recorded. */
+export const cleanDurationMs = (ms: number) => (Number.isFinite(ms) && ms >= 1000 ? Math.min(MAX_RECORD_S * 1000, Math.round(ms)) : null);
+/** Reading-aloud time at a calm 150 words a minute. */
 export const readSeconds = (text: string) => Math.round((text.trim().split(/\s+/).length / 150) * 60);
 export function storyPrompt(a: { names: [string, string]; memories: string[] }) {
   const [x, y] = a.names;

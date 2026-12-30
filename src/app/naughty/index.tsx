@@ -6,10 +6,9 @@ import { Alert, Modal, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { Line, Pill } from '@/components/Pickers';
 import { localDate } from '@/lib/calendar';
+import { PINK } from '@/lib/heat';
 import { msg } from '@/lib/error';
 
-// Five shades for 0/1/2/3/4+. Fixed hex: this screen only ever shows on the naughty palette.
-const SHADE = ['#2A1521', '#5A1F3D', '#8E2B5E', '#C93A83', '#FF4F93'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export default function Pink() {
@@ -44,7 +43,7 @@ export default function Pink() {
             {grid.map((week, w) => (
               <View key={w} className="gap-[3px]">
                 {week.map((d, i) => (
-                  <View key={i} style={{ width: 14, height: 14, borderRadius: 4, backgroundColor: d ? SHADE[pinkShade(data.days[d] ?? 0)] : 'transparent' }} />
+                  <View key={i} style={{ width: 14, height: 14, borderRadius: 4, backgroundColor: d ? PINK[pinkShade(data.days[d] ?? 0)] : 'transparent' }} />
                 ))}
               </View>
             ))}

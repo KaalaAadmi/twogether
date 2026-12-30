@@ -9,7 +9,7 @@ const CARDS: { icon: GlyphName; title: string; sub: string; to: Href; color: str
   { icon: 'heart', title: 'Memories', sub: 'Timeline & map', to: '/memories', color: people.her },
   { icon: 'flag', title: 'Challenges', sub: 'PG deck, no streaks', to: '/challenges', color: '#E3A21A' },
   { icon: 'quest', title: 'Quizzes', sub: 'Answer, then compare', to: '/quiz', color: people.him },
-  { icon: 'moon', title: 'Bedtime stories', sub: '30 ready, or record your own', to: '/stories', color: '#8e24aa' },
+  { icon: 'moon', title: 'Bedtime stories', sub: '30 to read, and record for each other', to: '/stories', color: '#8e24aa' },
 ];
 
 export default function Together() {

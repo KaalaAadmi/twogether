@@ -12,6 +12,7 @@ export default function AppLock() {
   const kind = useBiometricKind();
   const { signOut } = useAuth();
   const setLockOk = useSetup((x) => x.setLockOk);
+  const resetSetup = useSetup((x) => x.reset);
   const [msg, setMsg] = useState('');
   const face = kind === 'face';
 
@@ -32,7 +33,7 @@ export default function AppLock() {
   return (
     <FirstRun
       n={1}
-      onBack={() => signOut().catch(() => setMsg('Could not go back. Check your connection.'))}
+      onBack={() => signOut().then(resetSetup).catch(() => setMsg('Could not go back. Check your connection.'))}
       footer={
         <>
           {!!msg && <Banner kind="bad">{msg}</Banner>}

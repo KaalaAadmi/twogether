@@ -1,43 +1,42 @@
-// Imported once from the root layout so the task is defined at top level (required by expo-task-manager).
+// Imported once at startup so the task is defined at top level (required by expo-task-manager).
 import * as Location from 'expo-location';
+import KV from 'expo-sqlite/kv-store';
 import * as TaskManager from 'expo-task-manager';
-import { Platform } from 'react-native';
 
-import { getUploadKey, siteUrl } from '@/lib/device';
+import { isCrossing } from '@convex/rules';
 
-export const GEOFENCE_TASK = 'twogether-geofence';
-// iOS monitors at most 20 regions per app, Android 100.
-const MAX_REGIONS = Platform.OS === 'ios' ? 20 : 100;
+import { getUploadKey, renewKey, siteUrl } from '@/lib/device';
+import { PRESENCE_REGION } from '@/lib/presence';
+import { withKeyRetry } from '@/lib/rekey';
+import { sendFreshFix } from '@/tasks/location';
+import { GEOFENCE_TASK, STILL_ID } from '@/tasks/regions';
 
 TaskManager.defineTask<{ eventType: Location.GeofencingEventType; region: Location.LocationRegion }>(GEOFENCE_TASK, async ({ data, error }) => {
-  if (error || !data?.region.identifier) return;
-  const key = await getUploadKey();
-  if (!key) return;
+  const id = data?.region.identifier;
+  if (error || !id || id === PRESENCE_REGION) return;
   const kind = data.eventType === Location.GeofencingEventType.Enter ? 'enter' : 'exit';
-  try {
-    await fetch(`${siteUrl()}/place-event`, {
+
+  if (id === STILL_ID) {
+    if (kind !== 'exit') return;
+    // The upload moves the circle to the new spot.
+    await sendFreshFix('geofence');
+    return;
+  }
+
+  // Registering regions (which now happens after every move) reports each one's current state: only send real changes.
+  const before = await KV.getItem(`geo-state:${id}`);
+  await KV.setItem(`geo-state:${id}`, kind);
+  if (!isCrossing(before, kind)) return;
+  const at = Date.now();
+  const post = (key: string) =>
+    fetch(`${siteUrl()}/place-event`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-      body: JSON.stringify({ placeId: data.region.identifier, kind, at: Date.now() }),
+      body: JSON.stringify({ placeId: id, kind, at }),
     });
+  try {
+    await withKeyRetry(post, await getUploadKey(), renewKey);
   } catch {
     // ponytail: an alert missed while offline is not replayed; stale "arrived" pushes are worse than none
   }
 });
-
-/** Replaces the watched regions with this person's own places. Safe to call on every change. */
-export async function syncGeofences(places: { _id: string; lat: number; lng: number; radiusM: number }[]) {
-  if (await Location.hasStartedGeofencingAsync(GEOFENCE_TASK)) await Location.stopGeofencingAsync(GEOFENCE_TASK);
-  if (!places.length) return;
-  await Location.startGeofencingAsync(
-    GEOFENCE_TASK,
-    places.slice(0, MAX_REGIONS).map((p) => ({
-      identifier: p._id,
-      latitude: p.lat,
-      longitude: p.lng,
-      radius: p.radiusM,
-      notifyOnEnter: true,
-      notifyOnExit: true,
-    })),
-  );
-}

@@ -1,7 +1,8 @@
 import { v } from 'convex/values';
 import { internal } from './_generated/api';
-import { internalAction, internalMutation, internalQuery, mutation } from './_generated/server';
-import { haversineM, liveCard } from './rules';
+import type { Id } from './_generated/dataModel';
+import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
+import { haversineM, liveCard, shouldPing } from './rules';
 import { memberOf, requireUser } from './users';
 
 // Stores this phone's Expo push token on its device row.
@@ -15,6 +16,16 @@ export const setToken = mutation({
   },
 });
 
+/** Whether the server holds a push token for this phone (Settings shows a warning when it doesn't). */
+export const registered = query({
+  args: { platform: v.union(v.literal('ios'), v.literal('android')) },
+  handler: async (ctx, { platform }) => {
+    const user = await requireUser(ctx);
+    const ds = await ctx.db.query('devices').withIndex('by_user', (q) => q.eq('userId', user._id)).take(5);
+    return ds.some((d) => d.platform === platform && !!d.expoPushToken);
+  },
+});
+
 export const tokensFor = internalQuery({
   args: { userId: v.id('users') },
   handler: async (ctx, { userId }) => {
@@ -23,7 +34,7 @@ export const tokensFor = internalQuery({
   },
 });
 
-// Like tokensFor, but with the platform: Android gets a silent data push, iOS a visible one.
+// Like tokensFor, but with the platform: the two need different payloads.
 export const devicesFor = internalQuery({
   args: { userId: v.id('users') },
   handler: async (ctx, { userId }) => {
@@ -40,41 +51,66 @@ export const dropToken = internalMutation({
 });
 
 // Title for a push about `fromId`, as seen by `toId`: their nickname for them, or the real name if they asked for it.
+export async function nameFor(ctx: QueryCtx, fromId: Id<'users'>, toId: Id<'users'>): Promise<string> {
+  const from = await ctx.db.get(fromId);
+  const to = await memberOf(ctx, toId);
+  if (!from) return 'Your partner';
+  return to?.realNameInNotifications ? from.name : (to?.partnerNickname ?? from.name);
+}
+
 export const label = internalQuery({
   args: { fromId: v.id('users'), toId: v.id('users') },
-  handler: async (ctx, { fromId, toId }) => {
-    const from = await ctx.db.get(fromId);
-    const to = await memberOf(ctx, toId);
-    if (!from) return 'Your partner';
-    return to?.realNameInNotifications ? from.name : (to?.partnerNickname ?? from.name);
-  },
+  handler: (ctx, { fromId, toId }) => nameFor(ctx, fromId, toId),
 });
 
-// Android only: each Android phone in the couple with the distance to the other and when the other's fix was taken.
-export const distanceFor = internalQuery({
-  args: { coupleId: v.id('couples') },
-  handler: async (ctx, { coupleId }) => {
-    const rows = await ctx.db.query('latestLocations').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).collect();
-    if (rows.length !== 2) return [];
-    const distanceM = haversineM(rows[0], rows[1]);
-    const out: { token: string; name: string; distanceM: number; at: number }[] = [];
-    for (const [me, them] of [[rows[0], rows[1]], [rows[1], rows[0]]]) {
-      const name = await ctx.runQuery(internal.push.label, { fromId: them.userId, toId: me.userId });
-      const ds = await ctx.db.query('devices').withIndex('by_user', (q) => q.eq('userId', me.userId)).collect();
-      for (const d of ds) if (d.platform === 'android' && d.expoPushToken) out.push({ token: d.expoPushToken, name, distanceM, at: them.recordedAt });
+/**
+ * Android only: which phones should redraw their ongoing distance notification, with what. Throttled (rules.shouldPing);
+ * records what it decided to send on the recipient's device row, so it runs inside the upload mutation.
+ */
+export async function planDistancePings(ctx: MutationCtx, coupleId: Id<'couples'>, now: number) {
+  const rows = await ctx.db.query('latestLocations').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).take(2);
+  if (rows.length !== 2) return [];
+  const distanceM = haversineM(rows[0], rows[1]);
+  const out: { token: string; name: string; distanceM: number; at: number }[] = [];
+  for (const [me, them] of [[rows[0], rows[1]], [rows[1], rows[0]]]) {
+    const devices = await ctx.db.query('devices').withIndex('by_user', (q) => q.eq('userId', me.userId)).take(5);
+    for (const d of devices) {
+      if (d.platform !== 'android' || !d.expoPushToken) continue;
+      const places = await ctx.db.query('places').withIndex('by_user', (q) => q.eq('userId', them.userId)).take(100);
+      const next = { distanceM, at: now, place: places.find((p) => haversineM(p, them) <= p.radiusM)?.name ?? null };
+      if (!shouldPing(d.lastPing, next)) continue;
+      await ctx.db.patch(d._id, { lastPing: next });
+      out.push({ token: d.expoPushToken, name: await nameFor(ctx, them.userId, me.userId), distanceM, at: them.recordedAt });
     }
-    return out;
-  },
-});
+  }
+  return out;
+}
 
 // Data-only push that wakes src/tasks/refresh.ts to update the ongoing "distance" notification on her Samsung.
-// ponytail: one push per accepted upload (about every 3 min); throttle if Expo push limits ever bite.
+// Normal priority: it is not time-critical, and high-priority messages with nothing new to see get an app demoted by FCM.
 export const distancePing = internalAction({
-  args: { coupleId: v.id('couples') },
-  handler: async (ctx, { coupleId }) => {
-    const targets = await ctx.runQuery(internal.push.distanceFor, { coupleId });
-    if (!targets.length) return;
-    const msgs = targets.map((t) => ({ to: t.token, data: { type: 'distance', name: t.name, distanceM: t.distanceM, at: t.at }, priority: 'high', channelId: 'default' }));
+  args: { targets: v.array(v.object({ token: v.string(), name: v.string(), distanceM: v.number(), at: v.number() })) },
+  handler: async (_ctx, { targets }) => {
+    const msgs = targets.map((t) => ({ to: t.token, data: { type: 'distance', name: t.name, distanceM: t.distanceM, at: t.at }, priority: 'normal', channelId: 'default' }));
+    const res = await fetch('https://exp.host/--/api/v2/push/send', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(msgs) });
+    if (!res.ok) throw new Error(`Expo push ${res.status}`);
+  },
+});
+
+const POSTED = { photo: 'sent you a photo', note: 'left you a note', doodle: 'sent you a doodle' };
+// A new widget post: one visible, generic notification that also wakes the app to redraw the widget (never the content itself).
+export const postPing = internalAction({
+  args: { fromId: v.id('users'), toId: v.id('users'), what: v.union(v.literal('photo'), v.literal('note'), v.literal('doodle')) },
+  handler: async (ctx, { fromId, toId, what }) => {
+    const wants = await ctx.runQuery(internal.push.wants, { userId: toId, pref: 'posts' });
+    const [name, devices] = await Promise.all([ctx.runQuery(internal.push.label, { fromId, toId }), ctx.runQuery(internal.push.devicesFor, { userId: toId })]);
+    const data = { type: 'post' }, title = `${name} ${POSTED[what]}`;
+    const msgs = devices.flatMap((d) => [
+      ...(wants ? [{ to: d.token, title, data, sound: 'default', channelId: 'default', priority: 'high', ...(d.platform === 'ios' && { contentAvailable: true }) }] : []),
+      // Android only runs the background task for a data-only message.
+      ...(d.platform === 'android' ? [{ to: d.token, data, priority: 'high', channelId: 'default' }] : []),
+    ]);
+    if (!msgs.length) return;
     const res = await fetch('https://exp.host/--/api/v2/push/send', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(msgs) });
     if (!res.ok) throw new Error(`Expo push ${res.status}`);
   },
@@ -107,8 +143,8 @@ export const placeAlert = internalAction({
   },
 });
 
-// "Where are you?" Android: a data-only high-priority push wakes a headless task (src/tasks/refresh.ts) that uploads a fix.
-// iOS throttles silent pushes, so it gets a visible one; tapping it opens the app, which uploads the fix.
+// "Where are you?" Both phones answer without being touched (src/tasks/refresh.ts). Android: high-priority data push.
+// iOS: a background push (content-available, no alert), which Apple requires to be sent at normal priority (APNs 5).
 export const refreshPing = internalAction({
   args: { fromId: v.id('users'), toId: v.id('users') },
   handler: async (ctx, { fromId, toId }) => {
@@ -116,8 +152,8 @@ export const refreshPing = internalAction({
     if (!devices.length) return;
     const msgs = devices.map((d) =>
       d.platform === 'android'
-        ? { to: d.token, data: { type: 'refresh' }, priority: 'high', channelId: 'default' }
-        : { to: d.token, title: `${name} would like to see where you are`, body: 'Tap to share your location', data: { type: 'refresh' }, sound: 'default', priority: 'high', channelId: 'default' },
+        ? { to: d.token, data: { type: 'refresh', name }, priority: 'high', channelId: 'default' }
+        : { to: d.token, data: { type: 'refresh' }, contentAvailable: true, priority: 'normal' },
     );
     const res = await fetch('https://exp.host/--/api/v2/push/send', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(msgs) });
     if (!res.ok) throw new Error(`Expo push ${res.status}`);
@@ -126,26 +162,27 @@ export const refreshPing = internalAction({
   },
 });
 
-// Per-type switches from Settings › Notifications. Everything is on unless the member turned it off; countdowns start off.
-const OFF_BY_DEFAULT = ['countdowns'];
+// Per-type switches from Settings › Notifications. Everything is on unless the member turned it off; these start off.
+const OFF_BY_DEFAULT = ['countdowns', 'sharePrompt'];
+export async function wantsPref(ctx: QueryCtx, userId: Id<'users'>, pref: string) {
+  const m = await memberOf(ctx, userId);
+  return m?.notificationPrefs[pref] ?? !OFF_BY_DEFAULT.includes(pref);
+}
 export const wants = internalQuery({
   args: { userId: v.id('users'), pref: v.string() },
-  handler: async (ctx, { userId, pref }) => {
-    const m = await memberOf(ctx, userId);
-    return m?.notificationPrefs[pref] ?? !OFF_BY_DEFAULT.includes(pref);
-  },
+  handler: (ctx, { userId, pref }) => wantsPref(ctx, userId, pref),
 });
 
 export const send = internalAction({
-  args: { toId: v.id('users'), title: v.string(), body: v.optional(v.string()), channelId: v.string(), pref: v.optional(v.string()) },
-  handler: async (ctx, { toId, title, body, channelId, pref }) => {
+  args: { toId: v.id('users'), title: v.string(), body: v.optional(v.string()), channelId: v.string(), pref: v.optional(v.string()), data: v.optional(v.record(v.string(), v.string())) },
+  handler: async (ctx, { toId, title, body, channelId, pref, data: extra }) => {
     if (pref && !(await ctx.runQuery(internal.push.wants, { userId: toId, pref }))) return;
     const tokens = await ctx.runQuery(internal.push.tokensFor, { userId: toId });
     if (!tokens.length) return;
     const res = await fetch('https://exp.host/--/api/v2/push/send', {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify(tokens.map((to) => ({ to, title, body, channelId, sound: 'default', priority: 'high' }))),
+      body: JSON.stringify(tokens.map((to) => ({ to, title, body, data: extra, channelId, sound: 'default', priority: 'high' }))),
     });
     if (!res.ok) throw new Error(`Expo push ${res.status}`);
     const { data } = (await res.json()) as { data: { status: string; details?: { error?: string } }[] };

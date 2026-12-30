@@ -1,12 +1,14 @@
-// Bedtime stories: recorded by one of you (audio in R2) or written by an LLM about the two of you (text, read aloud on the phone).
+// Bedtime stories are text to read: the ready-made library, or written by an LLM about the two of you. Either of you can record
+// one (audio in R2). Rows of kind 'recorded' in `stories` are the older stand-alone recordings, which have no text.
 import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
-import { action, internalMutation, internalQuery, mutation, query, type QueryCtx } from './_generated/server';
+import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { me } from './calendar';
 import { signGet } from './media';
 import { LIBRARY } from './storyLibrary';
-import { audioKeyOk, cleanStory, GEN_PER_DAY, parseStory, readSeconds, storyPrompt } from './rules';
+import { nameFor } from './push';
+import { audioKeyOk, cleanDurationMs, GEN_PER_DAY, parseStory, readSeconds, storyPrompt } from './rules';
 import { memberOf, requireUser } from './users';
 
 const MAX_LIST = 100;
@@ -23,27 +25,40 @@ async function mine(ctx: QueryCtx, id: Id<'stories'>) {
   if (!s || s.coupleId !== w.coupleId) throw new Error('Story not found');
   return { ...w, s };
 }
-async function byLine(ctx: QueryCtx, w: Awaited<ReturnType<typeof who>>, s: Doc<'stories'>) {
-  if (s.kind === 'generated') return 'about you two';
-  if (s.createdBy === w.user._id) return 'recorded by you';
-  const p = await ctx.db.get(s.createdBy);
-  return `recorded by ${w.member.partnerNickname ?? p?.name ?? 'your partner'}`;
+// "you", or what I call my partner.
+async function namer(ctx: QueryCtx, w: Awaited<ReturnType<typeof who>>) {
+  const members = await ctx.db.query('coupleMembers').withIndex('by_couple', (q) => q.eq('coupleId', w.coupleId)).take(2);
+  const other = members.find((m) => m.userId !== w.user._id);
+  const partner = w.member.partnerNickname ?? (other && (await ctx.db.get(other.userId))?.name) ?? 'your partner';
+  return (userId: Id<'users'>) => (userId === w.user._id ? 'you' : partner);
 }
+
+type StoryRef = Id<'libraryStories'> | Id<'stories'>;
+const recordingsOf = (ctx: QueryCtx, coupleId: Id<'couples'>, ref: StoryRef) =>
+  ctx.db.query('storyRecordings').withIndex('by_couple_story', (q) => q.eq('coupleId', coupleId).eq('storyRef', ref)).take(10);
+
+const firstLine = (text = '') => text.trim().split('\n')[0].slice(0, 90);
 
 const reads = async (ctx: QueryCtx, coupleId: Id<'couples'>) =>
   new Map((await ctx.db.query('storyReads').withIndex('by_couple_ref', (q) => q.eq('coupleId', coupleId)).take(300)).map((r) => [r.ref, r.count]));
 
-// `mine` = this couple's own stories (recorded + AI), newest first; `library` = the ready-made ones in their fixed order. Both carry how many times the couple has finished them.
+// The ready-made library, the AI stories written for this couple (newest first) and their older stand-alone recordings.
 export const list = query({
   args: {},
   handler: async (ctx) => {
     const w = await who(ctx);
     const counts = await reads(ctx, w.coupleId);
+    const name = await namer(ctx, w);
+    // ponytail: two people × 130 stories at most
+    const recorded = await ctx.db.query('storyRecordings').withIndex('by_couple_story', (q) => q.eq('coupleId', w.coupleId)).take(300);
+    const badge = (ref: string) => recorded.filter((r) => r.storyRef === ref).map((r) => name(r.recordedBy)).sort().join(' and ') || null;
     const rows = await ctx.db.query('stories').withIndex('by_couple_time', (q) => q.eq('coupleId', w.coupleId)).order('desc').take(MAX_LIST);
     const lib = await ctx.db.query('libraryStories').withIndex('by_order').take(MAX_LIST);
+    const row = (s: { _id: string; title: string; text?: string }) => ({ _id: s._id, title: s.title, line: firstLine(s.text), reads: counts.get(s._id) ?? 0, recordedBy: badge(s._id) });
     return {
-      mine: await Promise.all(rows.map(async (s) => ({ _id: s._id as string, title: s.title, kind: s.kind, seconds: s.seconds ?? 0, by: await byLine(ctx, w, s), reads: counts.get(s._id) ?? 0 }))),
-      library: lib.map((l) => ({ _id: l._id as string, title: l.title, seconds: l.seconds, reads: counts.get(l._id) ?? 0 })),
+      library: lib.map(row),
+      written: rows.filter((s) => s.kind === 'generated').map(row),
+      recordings: rows.filter((s) => s.kind === 'recorded').map((s) => ({ ...row(s), recordedBy: name(s.createdBy) })),
     };
   },
 });
@@ -52,20 +67,26 @@ export const get = query({
   args: { id: v.string() },
   handler: async (ctx, { id }) => {
     const w = await who(ctx);
-    const libId = ctx.db.normalizeId('libraryStories', id);
-    if (libId) {
-      const l = await ctx.db.get(libId);
-      if (!l) throw new Error('Story not found');
-      return { _id: id, title: l.title, kind: 'library' as const, seconds: l.seconds, by: 'Bedtime library', text: l.text as string | null, audio: null as string | null, deletable: false };
-    }
-    const sid = ctx.db.normalizeId('stories', id);
-    const s = sid && (await ctx.db.get(sid));
-    if (!s || s.coupleId !== w.coupleId) throw new Error('Story not found');
-    return { _id: id, title: s.title, kind: s.kind, seconds: s.seconds ?? 0, by: await byLine(ctx, w, s), text: s.text ?? null, audio: s.audioKey ? await signGet(s.audioKey) : null, deletable: true };
+    const libId = ctx.db.normalizeId('libraryStories', id), sid = ctx.db.normalizeId('stories', id);
+    const l = libId ? await ctx.db.get(libId) : null;
+    const s = sid ? await ctx.db.get(sid) : null;
+    if (!l && (!s || s.coupleId !== w.coupleId)) return null; // deleted: the screen says so instead of crashing
+    const name = await namer(ctx, w);
+    const rows = s?.kind === 'recorded'
+      ? (s.audioKey ? [{ _id: s._id as string, recordedBy: s.createdBy, audioKey: s.audioKey, durationMs: (s.seconds ?? 0) * 1000 }] : [])
+      : await recordingsOf(ctx, w.coupleId, (libId ?? sid)!);
+    return {
+      _id: id,
+      title: (l ?? s)!.title,
+      kind: l ? ('library' as const) : s!.kind,
+      text: (l ?? s)!.text ?? null,
+      deletable: !!s,
+      recordings: await Promise.all(rows.map(async (r) => ({ _id: r._id as string, by: name(r.recordedBy), mine: r.recordedBy === w.user._id, durationMs: r.durationMs, url: await signGet(r.audioKey) }))),
+    };
   },
 });
 
-// Called when a story plays to the end.
+// "Mark as read" on the story screen.
 export const markRead = mutation({
   args: { id: v.string() },
   handler: async (ctx, { id }) => {
@@ -95,21 +116,42 @@ export const seedLibrary = internalMutation({
   },
 });
 
-export const create = mutation({
-  args: { title: v.string(), seconds: v.number(), audioKey: v.string() },
-  handler: async (ctx, a) => {
+/** One recording per person per story: saving again replaces mine (the phone asks first). */
+export const saveRecording = mutation({
+  args: { story: v.string(), audioKey: v.string(), durationMs: v.number() },
+  handler: async (ctx, a): Promise<void> => {
     const { user, coupleId } = await who(ctx);
-    const clean = cleanStory(a);
-    if (typeof clean === 'string') throw new ConvexError(clean);
+    const libId = ctx.db.normalizeId('libraryStories', a.story), sid = ctx.db.normalizeId('stories', a.story);
+    const l = libId ? await ctx.db.get(libId) : null;
+    const s = sid ? await ctx.db.get(sid) : null;
+    const story = l ?? (s && s.coupleId === coupleId && s.kind === 'generated' ? s : null);
+    if (!story) throw new ConvexError('Story not found');
+    const durationMs = cleanDurationMs(a.durationMs);
+    if (durationMs === null) throw new ConvexError('Nothing recorded');
     if (!audioKeyOk(coupleId, a.audioKey)) throw new ConvexError('Bad recording');
-    return ctx.db.insert('stories', { coupleId, kind: 'recorded', audioKey: a.audioKey, createdBy: user._id, createdAt: Date.now(), ...clean });
+    for (const old of (await recordingsOf(ctx, coupleId, story._id)).filter((r) => r.recordedBy === user._id)) {
+      await ctx.db.delete(old._id);
+      if (old.audioKey !== a.audioKey) await ctx.scheduler.runAfter(0, internal.media.purge, { keys: [old.audioKey] });
+    }
+    await ctx.db.insert('storyRecordings', { coupleId, storyRef: story._id, recordedBy: user._id, audioKey: a.audioKey, durationMs, createdAt: Date.now() });
+    const to = (await ctx.db.query('coupleMembers').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).take(2)).find((m) => m.userId !== user._id);
+    if (to) {
+      const title = `${await nameFor(ctx, user._id, to.userId)} recorded "${story.title}" for you`;
+      await ctx.scheduler.runAfter(0, internal.push.send, { toId: to.userId, title, channelId: 'default', pref: 'recordings' });
+    }
   },
 });
+
+async function dropRecordings(ctx: MutationCtx, rows: Doc<'storyRecordings'>[]) {
+  for (const r of rows) await ctx.db.delete(r._id);
+  if (rows.length) await ctx.scheduler.runAfter(0, internal.media.purge, { keys: rows.map((r) => r.audioKey) });
+}
 
 export const remove = mutation({
   args: { id: v.id('stories') },
   handler: async (ctx, { id }) => {
-    const { s } = await mine(ctx, id);
+    const { s, coupleId } = await mine(ctx, id);
+    await dropRecordings(ctx, await recordingsOf(ctx, coupleId, id));
     await ctx.db.delete(id);
     if (s.audioKey) await ctx.scheduler.runAfter(0, internal.media.purge, { keys: [s.audioKey] });
   },
@@ -123,7 +165,9 @@ export const purge = internalMutation({
     for (const s of rows) await ctx.db.delete(s._id);
     if (keys.length) await ctx.scheduler.runAfter(0, internal.media.purge, { keys });
     for (const r of await ctx.db.query('storyReads').withIndex('by_couple_ref', (q) => q.eq('coupleId', coupleId)).take(200)) await ctx.db.delete(r._id);
-    if (rows.length === 200) await ctx.scheduler.runAfter(0, internal.stories.purge, { coupleId });
+    const recorded = await ctx.db.query('storyRecordings').withIndex('by_couple_story', (q) => q.eq('coupleId', coupleId)).take(200);
+    await dropRecordings(ctx, recorded);
+    if (rows.length === 200 || recorded.length === 200) await ctx.scheduler.runAfter(0, internal.stories.purge, { coupleId });
   },
 });
 

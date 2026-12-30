@@ -14,7 +14,8 @@ export default function EventDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const e = useQuery(api.calendar.event, { googleEventId: id });
   const remove = useAction(api.calendar.remove);
-  const cal = useQuery(api.users.me)?.couple?.calendarName;
+  const couple = useQuery(api.users.me)?.couple;
+  const cal = couple?.calendarName, own = couple?.calendarColor;
   const [busy, setBusy] = useState(false);
   if (e === undefined) return null;
   if (e === null) return <Text className="p-5 text-muted">This event no longer exists.</Text>;
@@ -30,7 +31,7 @@ export default function EventDetail() {
   return (
     <ScrollView className="bg-bg" contentContainerClassName="gap-4 p-5 pb-10" contentInsetAdjustmentBehavior="automatic">
       <View className="flex-row gap-3">
-        <View className="w-1.5 rounded-full" style={{ backgroundColor: colorHex(e.colorId) }} />
+        <View className="w-1.5 rounded-full" style={{ backgroundColor: colorHex(e.colorId, own) }} />
         <View className="flex-1">
           <Text accessibilityRole="header" className="font-serif text-2xl font-semibold text-ink">{e.title}</Text>
           <Text className="mt-1 text-muted">{when}</Text>
@@ -39,7 +40,7 @@ export default function EventDetail() {
       <View className="overflow-hidden rounded-[22px] border border-line bg-surf">
         {([
           e.location && ['Location', e.location],
-          ['Calendar', `${cal ?? 'Shared calendar'} · ${colorName(e.colorId)}`],
+          ['Calendar', `${cal ?? 'Shared calendar'} · ${colorName(e.colorId, own)}`],
           e.createdByName && ['Created by', e.mine ? 'You' : e.createdByName],
         ] as const).filter(Boolean).map((r, i) => r && (
           <View key={r[0]} className={`min-h-12 justify-center px-4 py-2 ${i ? 'border-t border-line' : ''}`}>

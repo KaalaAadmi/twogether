@@ -11,6 +11,7 @@ const tabs = [
   { name: 'index', title: 'Pink', icon: 'drop' },
   { name: 'notes', title: 'Notes', icon: 'text' },
   { name: 'dares', title: 'Dares', icon: 'flame' },
+  { name: 'map', title: 'Map', icon: 'globe' },
   { name: 'library', title: 'Library', icon: 'stack' },
   { name: 'tips', title: 'Tips', icon: 'spark' },
 ] as const;

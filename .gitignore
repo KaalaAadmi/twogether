@@ -44,3 +44,11 @@ example
 
 # Firebase service-account key: a secret. Upload it with `eas credentials`, then delete or move it out of the repo.
 *-firebase-adminsdk-*.json
+
+# Gradle output of local Expo modules
+modules/*/android/build/
+
+# Extra
+.vscode/
+.claude/
+.agents/

@@ -2,12 +2,13 @@ import { useAuth } from '@clerk/expo';
 import { api } from '@convex/_generated/api';
 import { useMutation, useQuery } from 'convex/react';
 import { router } from 'expo-router';
-import { Alert, Pressable, ScrollView, Switch, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 
 import { DevPanel } from '@/components/DevPanel';
 import { Avatar, Card, Chev, Group, Label, Row } from '@/components/ui';
 import { clearWidget } from '@/lib/widget';
 import { useSetup } from '@/lib/setup';
+import { stopSharing } from '@/lib/teardown';
 import { useLock } from '@/lib/lock';
 import { useAppearance, type AppearanceMode } from '@/lib/theme';
 
@@ -18,6 +19,7 @@ const MODES: [AppearanceMode, string][] = [['system', 'System'], ['light', 'Ligh
 export default function Settings() {
   const me = useQuery(api.users.me);
   const places = useQuery(api.places.mine);
+  const pushOk = useQuery(api.push.registered, { platform: Platform.OS === 'ios' ? 'ios' : 'android' });
   const setReal = useMutation(api.pairing.setRealName);
   const { mode, set } = useAppearance();
   const grace = useLock((s) => s.grace);
@@ -27,7 +29,7 @@ export default function Settings() {
   const confirmSignOut = () =>
     Alert.alert('Sign out?', 'Your data stays safe. Sign in again to get back to it.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign out', style: 'destructive', onPress: () => signOut().then(resetSetup).then(clearWidget).catch(() => Alert.alert("Couldn't sign out", 'Check your connection and try again.')) },
+      { text: 'Sign out', style: 'destructive', onPress: () => signOut().then(resetSetup).then(stopSharing).then(clearWidget).catch(() => Alert.alert("Couldn't sign out", 'Check your connection and try again.')) },
     ]);
   const nick = me?.member?.partnerNickname ?? me?.partner?.name ?? 'Not set';
   return (
@@ -55,12 +57,14 @@ export default function Settings() {
       <Label>Privacy &amp; alerts</Label>
       <Group>
         <Row icon="lock" title="App lock" sub={GRACE[grace]} right={<Chev />} onPress={go('/lock-settings')} />
+        {pushOk === false && <Row icon="warn" title="Push notifications not set up on this phone" sub="Nudges, alerts and Update can’t arrive. Allow notifications, then restart TwoGether." onPress={() => Linking.openSettings()} />}
         <Row icon="bell" title="Notifications" sub="By type" right={<Chev />} onPress={go('/notifications')} />
         <Row icon="pin" title="My places" sub={places ? `${places.length} saved` : undefined} right={<Chev />} onPress={go('/places')} />
       </Group>
 
       <Label>Connections</Label>
       <Group>
+        {Platform.OS === 'android' && <Row icon="drop" title="Period sharing" sub="From Health Connect · off unless you turn it on" right={<Chev />} onPress={go('/cycle')} />}
         <Row icon="cal" title="Google Calendar" sub={me?.couple?.calendarName ?? 'Not chosen'} right={<Chev />} onPress={go('/calendar-pick')} />
         <Row icon="batt" title="Battery & background" sub="Health check" right={<Chev />} onPress={go('/background')} />
       </Group>

@@ -2,7 +2,9 @@ import { v } from 'convex/values';
 import { internal } from './_generated/api';
 import { internalMutation, internalQuery, mutation } from './_generated/server';
 import { arriveAt, trackLive } from './live';
-import { dublinDate, haversineM, newUploadKey, sha256Hex, type Point } from './rules';
+import { planDistancePings } from './push';
+import { answerRequests } from './refresh';
+import { dublinDate, haversineM, newUploadKey, sha256Hex, stillAfter, TRIGGERS, type Point } from './rules';
 import { memberOf, requireUser } from './users';
 
 // Issues this phone's upload key. The raw key is returned once; only its hash is stored.
@@ -28,6 +30,8 @@ export const ingest = internalMutation({
     points: v.array(v.object({
       lat: v.number(), lng: v.number(), accuracyM: v.number(), recordedAt: v.number(),
       battery: v.optional(v.number()), charging: v.optional(v.boolean()),
+      trigger: v.optional(v.union(...TRIGGERS.map((t) => v.literal(t)))),
+      arrivedAt: v.optional(v.number()), departedAt: v.optional(v.number()),
     })),
   },
   handler: async (ctx, { uploadKeyHash, points }) => {
@@ -42,6 +46,8 @@ export const ingest = internalMutation({
     for (const p of points) {
       await ctx.db.insert('locationPoints', { userId: device.userId, lat: p.lat, lng: p.lng, accuracyM: p.accuracyM, recordedAt: p.recordedAt });
     }
+    // Before the early return below: the answer can be a cached fix that is no newer than what is already stored.
+    await answerRequests(ctx, device.userId, points, now);
     const latest = points.reduce((a: Point, b: Point) => (b.recordedAt > a.recordedAt ? b : a));
     const row = await ctx.db.query('latestLocations').withIndex('by_user', (q) => q.eq('userId', device.userId)).unique();
     if (row && row.recordedAt >= latest.recordedAt) return true; // a late batch must not move the pin backwards
@@ -52,14 +58,18 @@ export const ingest = internalMutation({
       if (!g) await ctx.db.insert('reportGaps', { userId: device.userId, date, maxGapMs: gap });
       else if (gap > g.maxGapMs) await ctx.db.patch(g._id, { maxGapMs: gap });
     }
+    const newer = points.filter((p) => !row || p.recordedAt > row.recordedAt).sort((a, b) => a.recordedAt - b.recordedAt);
+    const still = stillAfter(row ? { lat: row.stillLat ?? row.lat, lng: row.stillLng ?? row.lng, since: row.stillSince ?? row.recordedAt } : undefined, newer)!;
     const doc = {
       userId: device.userId, coupleId: member.coupleId, lat: latest.lat, lng: latest.lng, accuracyM: latest.accuracyM,
       battery: latest.battery, charging: latest.charging, recordedAt: latest.recordedAt, receivedAt: now,
+      stillSince: still.since, stillLat: still.lat, stillLng: still.lng,
     };
     if (row) await ctx.db.replace(row._id, doc);
     else await ctx.db.insert('latestLocations', doc);
     await trackLive(ctx, device.userId, member.coupleId, row ?? undefined, latest);
-    await ctx.scheduler.runAfter(0, internal.push.distancePing, { coupleId: member.coupleId });
+    const targets = await planDistancePings(ctx, member.coupleId, now);
+    if (targets.length) await ctx.scheduler.runAfter(0, internal.push.distancePing, { targets });
     return true;
   },
 });
@@ -87,17 +97,17 @@ export const placeEvent = internalMutation({
   },
 });
 
-// Deletes raw points older than 48 h (PRD). Scheduled in crons.ts.
+// Deletes raw points older than 48 h (PRD). Scheduled in crons.ts; a full batch schedules the next one.
 export const pruneOldPoints = internalMutation({
   args: {},
-  handler: async (ctx) => {
+  handler: async (ctx): Promise<number> => {
     const cutoff = Date.now() - 48 * 60 * 60_000;
-    const old = await ctx.db.query('locationPoints').filter((q) => q.lt(q.field('recordedAt'), cutoff)).take(500);
+    const old = await ctx.db.query('locationPoints').withIndex('by_time', (q) => q.lt('recordedAt', cutoff)).take(500);
     for (const p of old) await ctx.db.delete(p._id);
+    if (old.length === 500) await ctx.scheduler.runAfter(0, internal.devices.pruneOldPoints);
     return old.length;
   },
 });
-
 
 // What the iOS lock-screen widget shows, handed back to the phone that just uploaded. Same data the Map tab already shows:
 // the partner's distance, how old their fix is, and the saved place of theirs they are in.

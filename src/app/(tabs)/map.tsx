@@ -3,12 +3,13 @@ import * as Location from 'expo-location';
 import { AppleMaps, GoogleMaps } from 'expo-maps';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Platform, Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '@convex/_generated/api';
 import { useMutation, useQuery } from 'convex/react';
 
+import { useAskUpdate } from '@/components/AskUpdate';
 import { LiveSheet } from '@/components/LiveSheet';
 import { useToast } from '@/components/Toast';
 
@@ -52,10 +53,7 @@ function MapBody({ data }: { data: NonNullable<ReturnType<typeof useQuery<typeof
   const { top } = useSafeAreaInsets();
   const places = useQuery(api.places.mine);
   const now = useNow();
-  const requestRefresh = useMutation(api.refresh.request);
   const [toast, toastNode] = useToast(2600);
-  const [asking, setAsking] = useState(false);
-  const [sheet, setSheet] = useState(false);
   const [pick, setPick] = useState(false);
   const live = useQuery(api.live.status);
   const stopLive = useMutation(api.live.stop);
@@ -68,17 +66,8 @@ function MapBody({ data }: { data: NonNullable<ReturnType<typeof useQuery<typeof
   const icon = useImage(pin(f), { maxWidth: 48, maxHeight: 48 }, [f]);
   const name = data.nickname ?? 'Partner';
 
-  const update = async () => {
-    setAsking(true);
-    try {
-      if ((await requestRefresh()).sent) setSheet(true);
-      else toast('Just asked. Try again in a moment');
-    } catch {
-      toast("Couldn't reach the server. Check your connection");
-    } finally {
-      setAsking(false);
-    }
-  };
+  const { ask, line, asking } = useAskUpdate(p?.recordedAt);
+  const update = () => ask().then((m) => m && toast(m));
 
   // Camera is set once (so live updates don't yank the user's pan/zoom): centred on me, zoomed out just far enough to keep her
   // in view (city when close, country when far, never the whole world). With no fix of mine yet, it falls back to hers, then to this phone.
@@ -108,26 +97,15 @@ function MapBody({ data }: { data: NonNullable<ReturnType<typeof useQuery<typeof
     else google.current?.setCameraPosition({ ...cam, duration: 400 });
   };
 
-  // Sonar pulse: only while fresh (design: "one slow pulse ring, only on green"). The native view can't animate an annotation,
-  // so a circle is re-drawn ~10x/s, sized from the visible span so it reads at any zoom.
-  // ponytail: ~10 fps native redraw while this tab is open and she's fresh; swap for a Skia overlay if it costs battery.
+  // A still ring round a fresh pin, sized from the visible span so it reads at any zoom. Static on purpose: tabs stay
+  // mounted, and an animated ring redraws the native map for as long as the app is open.
   const [spanM, setSpanM] = useState(2000);
-  const [phase, setPhase] = useState(0);
-  useEffect(() => {
-    if (f !== 'fresh') return;
-    const t0 = Date.now();
-    const id = setInterval(() => setPhase(((Date.now() - t0) % 1200) / 1200), 66);
-    return () => clearInterval(id);
-  }, [f]);
   const onCameraMove = (e: { latitudeDelta: number }) => setSpanM(Math.max(50, e.latitudeDelta * 111_000));
   const zones = (places ?? []).map((z): { id: string; center: LatLng; radius: number; color: string; lineColor: string; lineWidth: number } => ({
     id: z._id, center: { latitude: z.lat, longitude: z.lng }, radius: z.radiusM,
     color: `${people.him}22`, lineColor: people.him, lineWidth: 2,
   }));
-  if (partnerAt && f === 'fresh') {
-    const alpha = Math.round((1 - phase) * 0.4 * 255).toString(16).padStart(2, '0');
-    zones.push({ id: 'pulse', center: partnerAt, radius: spanM * (0.03 + 0.07 * phase), color: `${status.fresh}${alpha}`, lineColor: `${status.fresh}00`, lineWidth: 0 });
-  }
+  if (partnerAt && f === 'fresh') zones.push({ id: 'ring', center: partnerAt, radius: spanM * 0.06, color: `${status.fresh}22`, lineColor: status.fresh, lineWidth: 2 });
 
   // Dashed route from me to where I'm heading, while I'm on my way.
   const dest = mine?.destLat != null && mine.destLng != null ? { latitude: mine.destLat, longitude: mine.destLng } : null;
@@ -145,7 +123,7 @@ function MapBody({ data }: { data: NonNullable<ReturnType<typeof useQuery<typeof
           properties={{ isMyLocationEnabled: true }}
           circles={zones}
           polylines={route}
-          annotations={partnerAt ? [{ id: 'partner', coordinates: partnerAt, title: ageLabel(ageMs).replace(/^(Updated|Last seen) /, ''), icon: icon ?? undefined, text: [...name][0], textColor: '#fff' }] : []}
+          annotations={partnerAt ? [{ id: 'partner', coordinates: partnerAt, title: ageLabel(ageMs).replace(/^(Updated|Last checked) /, ''), icon: icon ?? undefined, text: [...name][0], textColor: '#fff' }] : []}
         />
       ) : (
         // ponytail: Android needs android.config.googleMaps.apiKey in app.json (Maps SDK for Android) or the map is blank
@@ -183,7 +161,7 @@ function MapBody({ data }: { data: NonNullable<ReturnType<typeof useQuery<typeof
               {!p ? 'No location yet' : [p.placeName ?? (f === 'stale' ? 'Last known position' : null), data.distanceM != null && distanceLabel(data.distanceM)].filter(Boolean).join(' · ') || 'Location shared'}
             </Text>
           </View>
-          {p && <Fresh f={f} text={ageLabel(ageMs).replace(/^(Updated|Last seen) /, '').replace(' ago', '')} />}
+          {p && <Fresh f={f} text={ageLabel(ageMs).replace(/^(Updated|Last checked) /, '').replace(' ago', '')} />}
         </Pressable>
         {mine && (
           <View className="gap-3">
@@ -203,7 +181,8 @@ function MapBody({ data }: { data: NonNullable<ReturnType<typeof useQuery<typeof
           </View>
         )}
         {theirs && <Banner kind="info">{theirs.mode === 'onMyWay' ? `${name} is on the way${theirs.dest ? ` to ${theirs.dest}` : ''}${theirs.etaMin ? ` · about ${theirs.etaMin} min` : ''}` : `${name} is sharing live`}</Banner>}
-        {p && f === 'stale' && <Banner kind="warn">{`May be offline. ${name}’s phone hasn’t reported for a while.`}</Banner>}
+        {p && f === 'stale' && <Banner kind="warn">{`${name}’s phone hasn’t checked in for a while.`}</Banner>}
+        {line && <Banner kind="info">{line}</Banner>}
         <View className="flex-row gap-2">
           <Button
             kind={f === 'stale' ? 'primary' : 'soft'}
@@ -216,16 +195,6 @@ function MapBody({ data }: { data: NonNullable<ReturnType<typeof useQuery<typeof
           {!mine && <Button label="Share live" icon={<Icon name="nav" size={18} color="bg" />} onPress={() => setPick(true)} className="flex-1" />}
         </View>
       </View>
-      <Modal visible={sheet} transparent animationType="slide" onRequestClose={() => setSheet(false)}>
-        <Pressable accessibilityLabel="Close" className="flex-1 bg-black/40" onPress={() => setSheet(false)} />
-        <View className="items-center rounded-t-[28px] bg-bg px-[18px] pb-9 pt-2.5" accessibilityViewIsModal>
-          <View className="mb-4 h-1 w-10 rounded-sm bg-line" />
-          <View className="mb-3.5 size-[92px] items-center justify-center rounded-[30px] bg-soft"><Icon name="refresh" size={38} color="ink" width={1.7} /></View>
-          <Text accessibilityRole="header" className="text-xl font-bold text-ink">Asking {name}’s phone…</Text>
-          <Text className="mt-2 max-w-[290px] text-center text-[13px] text-muted">{data.platform === 'ios' ? 'They’re on an iPhone, so they’ll get a notification to tap. This can take a minute.' : 'This usually takes a few seconds.'}</Text>
-          <View className="mt-4 w-full"><Button kind="soft" label="Done" onPress={() => setSheet(false)} /></View>
-        </View>
-      </Modal>
       <LiveSheet visible={pick} name={name} onClose={() => setPick(false)} onError={toast} />
       {toastNode}
     </View>

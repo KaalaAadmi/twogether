@@ -2,5 +2,6 @@
 import './src/tasks/location';
 import './src/tasks/geofence';
 import './src/tasks/refresh';
+import './src/tasks/heartbeat';
 
 import 'expo-router/entry';

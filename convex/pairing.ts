@@ -97,7 +97,7 @@ export const setRealName = mutation({
 });
 
 // One switch on Settings › Notifications. `key` is checked on the server so a bad client can't bloat the record.
-const PREFS = ['place', 'onway', 'nudge', 'outfit', 'comments', 'events', 'countdowns', 'memories'];
+const PREFS = ['place', 'onway', 'nudge', 'outfit', 'comments', 'events', 'countdowns', 'memories', 'sharePrompt', 'posts', 'recordings'];
 export const setPref = mutation({
   args: { key: v.string(), on: v.boolean() },
   handler: async (ctx, { key, on }) => {
@@ -120,7 +120,11 @@ export const unpair = mutation({
     for (const m of await ctx.db.query('coupleMembers').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).collect()) {
       const loc = await ctx.db.query('latestLocations').withIndex('by_user', (q) => q.eq('userId', m.userId)).unique();
       if (loc) await ctx.db.delete(loc._id);
+      for (const s of await ctx.db.query('cycleShares').withIndex('by_owner', (q) => q.eq('ownerId', m.userId)).take(5)) await ctx.db.delete(s._id);
+      for (const r of await ctx.db.query('cycleRecords').withIndex('by_owner_start', (q) => q.eq('ownerId', m.userId)).take(500)) await ctx.db.delete(r._id);
       await ctx.db.delete(m._id);
+      await ctx.db.patch(m.userId, { mood: undefined });
+      for (const r of await ctx.db.query('refreshRequests').withIndex('by_from_time', (q) => q.eq('fromId', m.userId)).take(100)) await ctx.db.delete(r._id);
     }
     // Stops Google syncing for this couple; the channel just expires on Google's side.
     await ctx.db.patch(coupleId, { status: 'archived', calendarId: undefined, calendarWatch: undefined, calendarSyncToken: undefined });

@@ -5,6 +5,7 @@ import { Alert, Keyboard, Linking, Pressable, ScrollView, Text, TextInput, View,
 
 import { api } from '@convex/_generated/api';
 import type { Id } from '@convex/_generated/dataModel';
+import { splitLink } from '@convex/rules';
 import { useMutation, useQuery } from 'convex/react';
 
 import { queued } from '@/lib/outbox';
@@ -17,6 +18,8 @@ type ScrollViewHandle = NonNullable<React.ComponentProps<typeof ScrollView>['ref
 const fail = () => Alert.alert("Couldn't save", 'Check your connection and try again.');
 let seq = 0;
 const OPT = 'optimistic-'; // placeholder id of an item the server hasn't confirmed yet
+// A wish keeps its link apart from its words, the same way the server stores it.
+const shape = (kind: string, text: string) => { const l: { text: string; url?: string } = kind === 'wishlist' ? splitLink(text) : { text }; return { text: l.text, url: l.url ?? null }; };
 
 // Saves on blur and on leaving the screen, from its own state (event text is unreliable on multiline inputs), so an
 // emptied line or a half-typed edit is never lost. Remounts when the server value changes (see `key` at call sites).
@@ -64,7 +67,7 @@ export default function NoteScreen() {
   // Optimistic, so a grocery run works with no signal: the screen updates now and Convex replays the change on reconnect.
   const addBlock = queued('notes.addBlock', useMutation(api.notes.addBlock).withOptimisticUpdate((s, a) => {
     const cur = s.getQuery(api.notes.get, { id: a.noteId });
-    if (cur) s.setQuery(api.notes.get, { id: a.noteId }, { ...cur, blocks: [...cur.blocks, { _id: `${OPT}${seq++}` as Id<'blocks'>, type: a.type, text: a.text.trim(), checked: false, url: null }] });
+    if (cur) s.setQuery(api.notes.get, { id: a.noteId }, { ...cur, blocks: [...cur.blocks, { _id: `${OPT}${seq++}` as Id<'blocks'>, type: a.type, checked: false, ...shape(cur.kind, a.text.trim()) }] });
   }));
   const editBlock = queued('notes.editBlock', useMutation(api.notes.editBlock).withOptimisticUpdate((s, a) => {
     for (const { args, value } of s.getAllQueries(api.notes.get)) {
@@ -72,7 +75,7 @@ export default function NoteScreen() {
       const blocks = value.blocks.flatMap((b) => {
         if (b._id !== a.id) return [b];
         const text = a.text === undefined ? b.text : a.text.trim();
-        return text ? [{ ...b, text, checked: a.checked ?? b.checked }] : []; // emptied = removed
+        return text ? [{ ...b, ...(a.text !== undefined && shape(value.kind, text)), checked: a.checked ?? b.checked }] : []; // emptied = removed
       });
       s.setQuery(api.notes.get, args, { ...value, blocks });
     }
@@ -82,7 +85,11 @@ export default function NoteScreen() {
   const convert = useMutation(api.notes.convert);
   const clearTicked = useMutation(api.notes.clearTicked);
   const archive = useMutation(api.notes.archive);
-  const setBought = useMutation(api.notes.setBought);
+  const setBought = queued('notes.setBought', useMutation(api.notes.setBought).withOptimisticUpdate((s, a) => {
+    for (const { args, value } of s.getAllQueries(api.notes.get)) {
+      if (value?.blocks.some((b) => b._id === a.id)) s.setQuery(api.notes.get, args, { ...value, blocks: value.blocks.map((b) => (b._id === a.id ? { ...b, checked: a.bought } : b)) });
+    }
+  }));
   const [draft, setDraft] = useState('');
   const scroll = useRef<ScrollViewHandle>(null);
   const grew = useRef(false);

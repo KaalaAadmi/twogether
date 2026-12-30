@@ -1,6 +1,6 @@
 // Run: node scripts/rules.check.ts
 import assert from 'node:assert/strict';
-import { cleanNickname, haversineM, isRedeemable, newCode, normalizeCode, parsePoints, sha256Hex, splitLines, splitLink, validDate, cleanGoal, goalProgress, cleanEvent, rowFromGoogle, cleanMilestone, nextOccurrence, daysBetween, allDayBody, heatGrid, pinkShade, isNewPlace, cleanMemory, thumbKey, liveEndsAt, etaMin, arrived, LIVE_CAP_MS, liveCard, audioKeyOk, cleanStory, readSeconds, storyPrompt, parseStory, MAX_RECORD_S, mmss } from '../convex/rules.ts';
+import { cleanNickname, haversineM, isRedeemable, newCode, normalizeCode, parsePoints, sha256Hex, splitLines, splitLink, validDate, cleanGoal, goalProgress, cleanEvent, rowFromGoogle, cleanMilestone, nextOccurrence, daysBetween, allDayBody, heatGrid, pinkShade, isNewPlace, cleanMemory, thumbKey, liveEndsAt, etaMin, arrived, LIVE_CAP_MS, liveCard, audioKeyOk, cleanDurationMs, readSeconds, storyPrompt, parseStory, MAX_RECORD_S, mmss, countdownText, cleanPost, periodsFrom, cleanPeriods, predictPeriod } from '../convex/rules.ts';
 
 // notes
 assert.deepEqual(splitLines(' milk \n\n  eggs\nabcdef', 3), ['mil', 'egg', 'abc']);
@@ -76,6 +76,20 @@ assert.deepEqual([row?.start, row?.allDay, row?.colorId, row?.createdBy], ['2026
 assert.equal(rowFromGoogle({ id: 'a', status: 'cancelled' }), null);
 assert.equal(rowFromGoogle({ id: 'a', colorId: '99', start: { date: '2026-11-14' }, end: { date: '2026-11-15' } })?.colorId, undefined);
 assert.equal(rowFromGoogle({ id: 'a', start: { date: '2026-11-14' }, end: { date: '2026-11-15' } })?.title, '(No title)');
+assert.equal(countdownText(7, 'our trip'), '7 days to our trip');
+assert.equal(countdownText(1, 'our trip'), '1 day to our trip');
+assert.equal(countdownText(0, 'our trip'), 'Today: our trip');
+assert.equal(countdownText(3, 'our trip'), null);
+const pic = 'c1/0f8fad5b-d9cb-469f-a165-70867728950e.jpg';
+assert.deepEqual(cleanPost('c1', { kind: 'photo', mediaKey: pic }), { mediaKey: pic });
+assert.equal(typeof cleanPost('c2', { kind: 'doodle', mediaKey: pic }), 'string'); // another couple's picture
+assert.deepEqual(cleanPost('c1', { kind: 'note', text: ' hi ' }), { text: 'hi' });
+assert.equal(typeof cleanPost('c1', { kind: 'note', text: 'x'.repeat(141) }), 'string');
+assert.equal(predictPeriod(['2026-01-01']), null);
+assert.equal(predictPeriod(['2026-01-29', '2026-01-01', '2026-02-28']), '2026-03-29'); // 28 and 30 days: average 29
+assert.equal(predictPeriod(['2026-01-01', '2026-01-29', '2026-06-01']), '2026-06-29'); // a long gap is a missed entry, not a cycle
+assert.deepEqual(periodsFrom([{ startDate: '2026-01-01', endDate: '2026-01-05' }], [{ date: '2026-01-02', flow: 3 }, { date: '2026-01-03', flow: 1 }, { date: '2026-02-01', flow: 2 }]), [{ startDate: '2026-01-01', endDate: '2026-01-05', flow: 'heavy' }]);
+assert.deepEqual(cleanPeriods([{ startDate: '2026-01-01', endDate: '2026-01-05', flow: 'heavy' }, { startDate: 'x', endDate: 'y' }], false), [{ startDate: '2026-01-01', endDate: '2026-01-05' }]);
 console.log('rules ok');
 
 // milestones
@@ -147,10 +161,10 @@ assert.equal(liveCard({ name: 'Bella', dest: 'Home', distanceM: 40, etaMin: 0, d
 const AU = '0123456789abcdef-0123456789abcdef-0123'.slice(0, 36);
 assert.ok(audioKeyOk('c1', `c1/${AU}.m4a`));
 assert.ok(!audioKeyOk('c1', `c2/${AU}.m4a`) && !audioKeyOk('c1', `c1/${AU}.jpg`) && !audioKeyOk('c1', `c1/../${AU}.m4a`));
-assert.deepEqual(cleanStory({ title: '  The Moon Fish ', seconds: 400.4 }), { title: 'The Moon Fish', seconds: 400 });
-assert.equal(cleanStory({ title: ' ', seconds: 5 }), 'Give it a title');
-assert.equal(cleanStory({ title: 'x', seconds: 0 }), 'Nothing recorded');
-assert.equal((cleanStory({ title: 'x', seconds: 99999 }) as { seconds: number }).seconds, MAX_RECORD_S);
+assert.equal(cleanDurationMs(400_400.6), 400_401);
+assert.equal(cleanDurationMs(999), null);
+assert.equal(cleanDurationMs(Number.NaN), null);
+assert.equal(cleanDurationMs(9e9), MAX_RECORD_S * 1000);
 assert.equal(readSeconds(Array(300).fill('w').join(' ')), 120);
 assert.ok(storyPrompt({ names: ['Arnav', 'Bella'], memories: ['Dublin canal'] }).includes('Arnav and Bella'));
 assert.deepEqual(parseStory(`# "The Canal Boat"\n\n${'calm words '.repeat(40)}`)?.title, 'The Canal Boat');

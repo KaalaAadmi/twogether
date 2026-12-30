@@ -147,7 +147,7 @@ TwoGether is an Expo development build talking to Convex, with small native piec
 | Layer | Choice | Notes |
 | --- | --- | --- |
 | App | Expo SDK (latest), EAS development builds, Expo Router, TypeScript | Expo Go can't run background location or widgets |
-| UI | NativeWind, Reanimated, react-native-svg, @shopify/react-native-skia | Skia for doodles; SVG for the heatmaps |
+| UI | NativeWind, Reanimated, react-native-svg | SVG for the heatmaps, doodles and the naughty map |
 | Client state | Convex React hooks for server data; Zustand for local UI state |  |
 | Backend | Convex: queries, mutations, actions, HTTP actions, scheduled functions, crons | Live updates out of the box |
 | Auth | Clerk Expo SDK + Convex's Clerk integration | Google sign-in also supplies the calendar token |
@@ -155,11 +155,11 @@ TwoGether is an Expo development build talking to Convex, with small native piec
 | Push | expo-notifications + Expo Push Service (APNs + FCM) | Live Activity updates go to APNs directly (see below) |
 | Location | expo-location + expo-task-manager | Background updates + geofencing |
 | Lock | expo-local-authentication, expo-screen-capture, AppState |  |
-| Offline | expo-sqlite queue of pending changes for notes/lists | Only notes/lists work offline |
+| Offline | expo-sqlite queue of pending changes for notes/lists | Notes, lists and wishlists work offline |
 | Calendar | Google Calendar API v3, called from Convex actions |  |
 | Health | react-native-health-connect (Android only) | Her phone only |
-| iOS native | WidgetKit + ActivityKit targets via @bacons/apple-targets; App Group shared storage | Swift |
-| Android native | react-native-android-widget; small Kotlin Expo module for Live Update notifications | Kotlin |
+| Widgets | expo-widgets (both platforms; Live Activity on iOS) | TypeScript layouts |
+| Native modules | Small local Expo modules: Live Update (Kotlin), Background App Refresh state (Swift) |  |
 | Distribution | EAS internal build on the registered iPhone; APK installed directly on Android | No store review |
 
 &#91;embedded content: architecture · 2 phones, Convex, 4 outside services\]
@@ -168,19 +168,21 @@ Both phones read and write Convex live and upload location in the background. Ph
 
 ### Location pipeline
 
-- **Background tracking.**
-  - **iOS:** `startLocationUpdatesAsync` at Balanced accuracy, every 100 m of movement, with deferred delivery, plus significant-change monitoring so a killed app is relaunched.
-  - **Android:** foreground service set to every 3 min or every 100 m (both are starting values to tune).
+- **Background tracking (low power).**
+  - **iOS:** `startLocationUpdatesAsync` at Balanced accuracy every 200 m, pausing when still, with significant-change monitoring, a ~200 m region around where the phone last sat, and an `expo-background-task` heartbeat (15 min minimum; iOS decides when it runs).
+  - **Android:** foreground service at Balanced accuracy every 15 min, plus the same stationary region.
+  - **Live sharing** is the only high-accuracy mode (every 5 to 10 s).
 - **Uploads from the background.** Each phone sends batches of points to a Convex HTTP endpoint. Clerk session tokens are short-lived and unreliable in background tasks. So pairing issues each device a **device upload key**, stored in SecureStore and sent with every upload; the server stores only a hash of it.
 - **Storage.** One upserted `latestLocations` row per user, plus raw `locationPoints` kept for 48 h for met detection, then deleted by a cron.
 - **Arrive/leave alerts.** `startGeofencingAsync` watches each user's own places. Enter and exit events are posted to the server, which sends a push to the partner.
-- **On-demand refresh.**
+- **On-demand refresh (no touch).** The asker taps Update; a `refreshRequests` row is written (30 s gap, 20 an hour) and answered by the next fix the other phone uploads.
   - **To Android:** a high-priority FCM data message wakes a headless task, which gets the current position and uploads it.
-  - **To iOS:** a visible notification; tapping it opens the app and sends the location.
+  - **To iOS:** a silent background push (`content-available`, normal priority). Apple throttles these and never delivers them to a force-quit app. An opt-in fallback sends a tappable notification after 45 s of silence.
+  - **Later:** Apple's Location Push Service Extension, once the entitlement is granted (README).
 - **Live sharing.** A `liveSessions` row switches the sharer's phone to high accuracy, updating every 5 to 10 s until the session ends or the arrive alert fires.
   - **On the iPhone:** the Live Activity is updated by pushes sent straight to APNs from a Convex action (token-based APNs key); Expo Push doesn't send Live Activity updates.
   - **On her Samsung:** a data push updates the Live Update notification on the phone itself.
-- **Freshness thresholds:** green under 15 min, amber under 1 h, grey older. A "may be offline" flag goes up after a long silence away from saved places.
+- **Freshness thresholds:** green under 20 min, amber under 1 h, grey older. A "may be offline" flag goes up after a long silence away from saved places.
 
 ### Met detection
 
@@ -192,10 +194,10 @@ Both phones read and write Convex live and upload location in the background. Ph
 
 ### Widgets and live surfaces
 
-- **iOS lock screen and home widgets:** WidgetKit (inline/rectangular lock-screen widget for distance; home widget for photos). The app and the background task write the latest values to App Group storage, then call `reloadTimelines`. iOS limits how often widgets refresh, so the text always shows how old the data is.
+- **iOS lock screen and home widgets:** `expo-widgets` (lock-screen distance widget; home widget for the partner's latest post). The app writes them when open, after a location upload, and when a new-post push wakes it. iOS limits how often widgets refresh, so distance text always shows how old the data is.
 - **iOS Live Activity:** ActivityKit on your iPhone, started when your partner begins a live session and updated by push.
 - **Android ongoing notification:** the foreground service's notification shows the distance to the partner and its age, refreshed on each partner update received by data push.
-- **Android home widget:** `react-native-android-widget`.
+- **Android home widget:** `expo-widgets`, redrawn by a data push.
 - **Android Now Bar:** a Live Update (promoted ongoing notification) from the Kotlin module. It needs One UI 8 and the developer option turned on; otherwise the plain ongoing notification is the fallback.
 - **Never in any of these:** naughty-mode data.
 
@@ -568,13 +570,13 @@ Each phase ends at its exit gate. Phase 2 starts only after her phone passes the
 
 **Progress key:** `[x]` = fully built (not necessarily tested on both phones); `[ ]` = remaining, with a note on any part already done. Updated after the places map picker.
 
-**Where we stand (21 of 38 roadmap items built, 17 remaining)**
+**Where we stand (36 of 44 roadmap items built, 8 remaining)**
 
-*Code still to build, in suggested order:* photo/doodle home widgets · period sharing · naughty map.
+*Code still to build:* nothing from this list; the home widgets, period sharing and naughty map are built.
 
-*Waiting on you (not code), in order:* 1 rotate the Clerk secret · 2 `eas init` + `eas.json` · 3 Cloudflare R2 bucket + four `R2_*` Convex env vars · 4 rebuild the iPhone dev client · 5 APNs key (`eas credentials`) · 6 Firebase project, `google-services.json`, FCM key · 7 Google Maps Android key · 8 Samsung dev build and sign-in · 9 Google consent screen to "In production" · 10 the one-week soak test · 11 answer the open questions. Click-by-click steps: README → "Your to-do list".
+*Waiting on you (not code), in order:* 1 rotate the Clerk secret · 2 `eas build:configure` (`eas init` is done) · 3 Cloudflare R2 bucket + four `R2_*` Convex env vars · 4 rebuild the iPhone dev client · 5 APNs key (`eas credentials`) · 6 Firebase project, `google-services.json`, FCM key · 7 Google Maps Android key · 8 Samsung dev build and sign-in · 9 Google consent screen to "In production" · 10 the one-week soak test · 11 answer the open questions. Click-by-click steps: README → "Your to-do list".
 
-*Built but never run on a device or against the real service:* Moments and R2 uploads, Calendar against real Google, push delivery, the Samsung battery check, the places map picker, the Time together screen, Naughty mode.
+*Built but never run on a device or against the real service:* low-power location and Update, home posts, period sharing, the naughty map, Moments and R2 uploads, Calendar against real Google, push delivery, the Samsung battery check, the places map picker, the Time together screen, Naughty mode.
 
 *Before release:* remove the dev-only code listed in the README (DevPanel, `convex/dev.ts`, `ALLOW_DEV_PAIR`, the `metro.config.js` workaround).
 
@@ -613,13 +615,13 @@ Each phase ends at its exit gate. Phase 2 starts only after her phone passes the
 - [x] Offline queue (SQLite), replay on reconnect, safe repeats: list/wish/goal edits are journaled in `src/lib/outbox.ts` and replayed on next launch; `addBlock`/`contribute` carry a client id (`convex/once.ts`). Nudges, moments and settings stay online-only
 - [x] Wishlist (hidden "bought") and goals (amount, checklist, deadline, contributions). Goal deadlines are written to Google Calendar (see Milestones)
 - [x] Google Calendar code: picker, read/write, colours, webhook + syncToken (410 → full resync), hourly sync and channel-renewal cron, Agenda/Month/new/edit/detail screens. Needs the Google Cloud + Clerk setup in the README before it can run, and is untested against real Google. Colours are a fixed local table (Google's palette) rather than a `colors.get` fetch
-- [x] Milestones and countdowns; yearly events written to Google; goal deadlines written to Google. Screen is `milestones` (Calendar tab heart icon). The optional first-run milestones step is still to do
+- [x] Milestones and countdowns; yearly events written to Google; goal deadlines written to Google. Screen is `milestones` (Calendar tab heart icon). First run has a skippable milestones step; Home counts down to the next one; reminders at 7, 1 and 0 days
 - [x] R2 upload links (`convex/media.ts`, hand-rolled SigV4 in `convex/presign.ts`), phone-side compression to 1600 px + 400 px thumbnail (`src/lib/photos.ts`). Needs the R2 bucket and `R2_*` env vars; untested against real R2
 - [x] Moments feed - Outfit (verdicts, "this or that", urgent push), Food (place name from location, search by place/caption), General, Food month grid, in-app camera, flat comments, 5 emoji reactions, delete (also deletes the R2 objects), note/goal colours, batched unpair. Reaction pushes use generic text on purpose (no captions in notifications). Save to Memories is under Phase 3
-- [ ] Photo/doodle home widgets on both phones + reactions
+- [x] Photo/doodle home widgets on both phones + reactions (`expo-widgets`; `convex/posts.ts`). Needs a rebuild and push credentials; untested on device
 - [x] On-demand refresh (Android data push; iOS prompt). Built; the Android push needs FCM credentials and the iOS one APNs, so it can't be tested until `eas credentials` is done
 - [x] Live sharing: 15 min / 1 h / until I arrive (`convex/live.ts`, `LiveSheet`, Map banner + card + dashed route), high accuracy 5 to 10 s while sharing, automatic stop (timer, arrive alert, 4 h cap, unpair); iOS Live Activity and Dynamic Island (`src/widgets/LiveShare.tsx`) started and updated by direct APNs (`convex/apns.ts`, needs the `APNS_*` env vars)
-- [x] Android Live Update / Now Bar: `modules/live-update` (Kotlin), driven by a `type:'live'` data push (`convex/push.ts livePing`). Written against the Android 16 API names from memory and never compiled; if the first Android build fails, check them against the SDK. Falls back to a plain ongoing notification
+- [x] Android Live Update / Now Bar: `modules/live-update` (Kotlin), driven by a `type:'live'` data push (`convex/push.ts livePing`). The Kotlin compiles against the Android 16 APIs; untested on a phone. If the first Android build fails, check them against the SDK. Falls back to a plain ongoing notification
 - [x] PG tips of the day (93-tip seed pool, add your own, votes)
 
 **Exit:** a full grocery run works with flight mode on, an event made on either phone shows on the other within a minute, and an outfit check round-trip takes under a minute.
@@ -629,17 +631,17 @@ Each phase ends at its exit gate. Phase 2 starts only after her phone passes the
 - [x] Memories: timeline, map layer, "Save to Memories" (moment screen), together-somewhere-new prompt (after 20 min together, more than 300 m from any earlier visit or saved place; one push + a Home sheet; switch under Notifications). Memories saved from a prompt have no photo. Needs a device test
 - [x] Naughty gate (long-press the Home logo ~1.5 s, biometrics every time, drops on inactive/background), pink graph with shared live counter, spicy notes
 - [x] Naughty challenge deck (Together/Apart), position library with mutual matches, spicy tips (seed with `npx convex run naughty:seed`)
-- [x] Leak checks: `scripts/leak.check.ts` fails if any Convex file outside naughty/pairing/notes/schema touches naughty tables. Widgets don't exist yet, so re-check when they land
+- [x] Leak checks: `scripts/leak.check.ts` fails if anything outside the naughty screens and `naughty.ts` reaches naughty data (including the outbox, widgets, tasks and calendar), or if period data reaches a widget, push or Google
 - [x] PG challenge deck (40 cards, done checkbox, no streaks) and quizzes (24 questions, partner's answer revealed only after yours, custom questions). Reached from Settings › Together and a Home card; the hub shows only what is built
 - [x] Bedtime library: 30 ready-made animal stories (`convex/storyLibrary.ts`, seeded with `stories:seedLibrary`), list with read counts per couple (`storyReads`, bumped when a story plays to the end)
-- [x] Bedtime stories: `src/app/stories.tsx`, `story/[id].tsx` (dark player, waveform, speed, sleep timer), `story/record.tsx`; audio in R2 (`media.audioUploadUrl`); `stories.generate` calls Gemini (`LLM_API_KEY` on Convex), 5 a day per couple. AI stories are read aloud by the phone's voice (`expo-speech`), paragraph by paragraph. Corner-cuts: solid card instead of the mockup's gradient, waveform is decorative, no recording preview
-- [ ] Period sharing via Health Connect, once her tracker app is confirmed
+- [x] Bedtime stories are text to read (`src/app/stories.tsx`, `story/[id].tsx`: text size, night theme, mark as read). Either partner can record a story while reading it (`story/record.tsx`, `storyRecordings`, one per person per story, audio in R2); the other gets a push and a play bar (speed, sleep timer, background playback). `stories.generate` calls Gemini (`LLM_API_KEY` on Convex), 5 a day per couple. No phone read-aloud. Corner-cut: solid card instead of the mockup's gradient.
+- [x] Period sharing via Health Connect (`convex/cycle.ts`, Settings › Period sharing on Android). Off by default; untested against her tracker
 
 **Exit:** each naughty screen is reachable only through the gate, and the leak checks pass on both phones.
 
 ### Later
 
-- [ ] Naughty map (country/city only)
+- [x] Naughty map (country/city only, typed by hand; offline SVG world map)
 
 ## Open questions and risks
 

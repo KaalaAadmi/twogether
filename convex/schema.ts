@@ -7,6 +7,7 @@ export default defineSchema({
   users: defineTable({
     clerkId: v.string(), name: v.string(), email: v.string(),
     avatarKey: v.optional(v.string()), timezone: v.string(), createdAt: v.number(),
+    mood: v.optional(v.string()),                  // on the user, not the location row, which every upload replaces
   }).index("by_clerk", ["clerkId"]),
 
   couples: defineTable({
@@ -14,6 +15,7 @@ export default defineSchema({
     pairedAt: v.number(),
     calendarId: v.optional(v.string()),            // chosen Google calendar
     calendarName: v.optional(v.string()),
+    calendarColor: v.optional(v.string()),         // its own colour (calendarList), for events without one
     calendarOwner: v.optional(v.id("users")),      // whose Google token the webhook/cron sync uses
     calendarSyncToken: v.optional(v.string()),
     calendarFullAt: v.optional(v.number()),        // last full (non-incremental) sync
@@ -31,7 +33,7 @@ export default defineSchema({
     lockGraceSeconds: v.number(),                  // 0, 30, 60
     notificationPrefs: v.record(v.string(), v.boolean()),
     shareNicknameWithPartner: v.boolean(),
-    lastRefreshAt: v.optional(v.number()),        // when this user last asked the partner's phone for a fresh fix
+    lastRefreshAt: v.optional(v.number()),        // unused since refreshRequests; kept so existing rows still validate
   }).index("by_user", ["userId"]).index("by_couple", ["coupleId"]),
 
   invites: defineTable({
@@ -48,6 +50,7 @@ export default defineSchema({
     liveActivityPushToken: v.optional(v.string()), // iOS only: the running activity's update token
     liveStartToken: v.optional(v.string()),        // iOS only: lets the server start the Live Activity while the app is closed
     uploadKeyHash: v.string(), lastSeenAt: v.number(),
+    lastPing: v.optional(v.object({ distanceM: v.number(), at: v.number(), place: v.union(v.string(), v.null()) })), // last distance push sent to this phone
   }).index("by_user", ["userId"]).index("by_upload_key", ["uploadKeyHash"]),
 
   // ---------- location and presence ----------
@@ -62,12 +65,19 @@ export default defineSchema({
     battery: v.optional(v.number()), charging: v.optional(v.boolean()),
     placeId: v.optional(v.id("places")), areaName: v.optional(v.string()),
     mood: v.optional(v.string()), recordedAt: v.number(), receivedAt: v.number(),
+    stillSince: v.optional(v.number()), stillLat: v.optional(v.number()), stillLng: v.optional(v.number()), // where they have been staying, and since when
   }).index("by_user", ["userId"]).index("by_couple", ["coupleId"]),
 
   locationPoints: defineTable({                    // deleted after 48 h by a cron
     userId: v.id("users"), lat: v.number(), lng: v.number(),
     accuracyM: v.number(), recordedAt: v.number(),
-  }).index("by_user_time", ["userId", "recordedAt"]),
+  }).index("by_user_time", ["userId", "recordedAt"]).index("by_time", ["recordedAt"]),
+
+  // "Update" taps: rate limit (rows over an hour old are deleted on the next tap) and whether the other phone answered.
+  refreshRequests: defineTable({
+    coupleId: v.id("couples"), fromId: v.id("users"), toId: v.id("users"),
+    requestedAt: v.number(), answeredAt: v.optional(v.number()),
+  }).index("by_from_time", ["fromId", "requestedAt"]).index("by_to_answered", ["toId", "answeredAt"]),
 
   // Longest silence between two reports, per phone per Dublin day. Locations are pruned after 48 h, so this keeps the 7-day health chart.
   reportGaps: defineTable({ userId: v.id("users"), date: v.string(), maxGapMs: v.number() }).index("by_user_date", ["userId", "date"]),
@@ -129,6 +139,7 @@ export default defineSchema({
     goalType: v.union(v.literal("amount"), v.literal("checklist"), v.literal("deadline")),
     target: v.optional(v.number()), unit: v.optional(v.string()),
     dueDate: v.optional(v.string()), googleEventId: v.optional(v.string()),
+    eventDirty: v.optional(v.boolean()),           // date changed; its Google event still has the old one
   }).index("by_note", ["noteId"]),
 
   goalContributions: defineTable({
@@ -225,6 +236,11 @@ export default defineSchema({
   libraryStories: defineTable({ title: v.string(), text: v.string(), seconds: v.number(), order: v.number() }).index("by_order", ["order"]),
   storyReads: defineTable({ coupleId: v.id("couples"), ref: v.string(), count: v.number(), lastAt: v.number() }).index("by_couple_ref", ["coupleId", "ref"]),
 
+  storyRecordings: defineTable({                   // one per person per story; deleted on unpair
+    coupleId: v.id("couples"), storyRef: v.union(v.id("libraryStories"), v.id("stories")),
+    recordedBy: v.id("users"), audioKey: v.string(), durationMs: v.number(), createdAt: v.number(),
+  }).index("by_couple_story", ["coupleId", "storyRef"]),
+
   // ---------- wellbeing ----------
   cycleShares: defineTable({
     ownerId: v.id("users"), coupleId: v.id("couples"),
@@ -247,7 +263,7 @@ export default defineSchema({
     coupleId: v.id("couples"), userId: v.id("users"), positionId: v.id("positions"),
     wantToTry: v.boolean(), tried: v.boolean(),
   }).index("by_couple_position", ["coupleId", "positionId"]),
-  naughtyMapEntries: defineTable({                 // later; never coordinates
+  naughtyMapEntries: defineTable({                 // typed by hand; never coordinates
     coupleId: v.id("couples"), countryCode: v.string(), city: v.optional(v.string()), date: v.string(),
   }).index("by_couple", ["coupleId"]),
 });

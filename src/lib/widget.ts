@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 
 import { distanceLabel } from '@/lib/freshness';
+import { clearPostWidget } from '@/lib/postWidget';
 import { timeline, type Glance } from '@/lib/glance';
 
 export type { Glance };
@@ -22,6 +23,7 @@ export async function showOnWidget(g: Glance | null) {
 }
 
 export async function clearWidget() {
+  await clearPostWidget().catch(() => {});
   if (Platform.OS !== 'ios') return;
   last = '';
   (await import('@/widgets/DistanceWidget')).default.updateSnapshot({ name: 'Your partner', distance: '–', age: 'Open TwoGether' });

@@ -4,7 +4,7 @@ import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
 import { arrived, etaMin, haversineM, liveEndsAt, type Point } from './rules';
-import { memberOf, requireUser } from './users';
+import { currentUser, memberOf, requireUser } from './users';
 
 type Session = Doc<'liveSessions'>;
 
@@ -118,7 +118,8 @@ export const status = query({
 export const setTokens = mutation({
   args: { start: v.optional(v.string()), activity: v.optional(v.string()) },
   handler: async (ctx, { start, activity }): Promise<void> => {
-    const user = await requireUser(ctx);
+    const user = await currentUser(ctx);
+    if (!user) return; // a launch-time race: the phone sends again once signed in
     const ok = (t?: string) => t === undefined || /^[0-9a-f]{32,400}$/.test(t);
     if (!ok(start) || !ok(activity)) throw new Error('Bad token');
     const d = (await ctx.db.query('devices').withIndex('by_user', (q) => q.eq('userId', user._id)).collect()).find((x) => x.platform === 'ios');

@@ -11,7 +11,9 @@
 import type * as activity from "../activity.js";
 import type * as apns from "../apns.js";
 import type * as calendar from "../calendar.js";
+import type * as countries from "../countries.js";
 import type * as crons from "../crons.js";
+import type * as cycle from "../cycle.js";
 import type * as dev from "../dev.js";
 import type * as devices from "../devices.js";
 import type * as fun from "../fun.js";
@@ -32,6 +34,7 @@ import type * as nudges from "../nudges.js";
 import type * as once from "../once.js";
 import type * as pairing from "../pairing.js";
 import type * as places from "../places.js";
+import type * as posts from "../posts.js";
 import type * as presign from "../presign.js";
 import type * as push from "../push.js";
 import type * as refresh from "../refresh.js";
@@ -52,7 +55,9 @@ declare const fullApi: ApiFromModules<{
   activity: typeof activity;
   apns: typeof apns;
   calendar: typeof calendar;
+  countries: typeof countries;
   crons: typeof crons;
+  cycle: typeof cycle;
   dev: typeof dev;
   devices: typeof devices;
   fun: typeof fun;
@@ -73,6 +78,7 @@ declare const fullApi: ApiFromModules<{
   once: typeof once;
   pairing: typeof pairing;
   places: typeof places;
+  posts: typeof posts;
   presign: typeof presign;
   push: typeof push;
   refresh: typeof refresh;

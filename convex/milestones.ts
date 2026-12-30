@@ -3,7 +3,7 @@ import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { action, internalAction, internalMutation, internalQuery, query, type QueryCtx } from './_generated/server';
 import { friendly, g, GoogleError, googleToken, me } from './calendar';
-import { allDayBody, cleanMilestone } from './rules';
+import { allDayBody, cleanMilestone, countdownText, dublinDate, nextOccurrence } from './rules';
 import { memberOf, requireUser } from './users';
 
 const kind = v.union(v.literal('met'), v.literal('first_date'), v.literal('together_since'), v.literal('custom'));
@@ -16,7 +16,7 @@ async function goalRows(ctx: QueryCtx, coupleId: Id<'couples'>) {
   const rows = [];
   for (const n of notes) {
     const goal = await ctx.db.query('goals').withIndex('by_note', (q) => q.eq('noteId', n._id)).unique();
-    if (goal) rows.push({ goalId: goal._id, noteId: n._id, title: n.title, date: goal.dueDate, googleEventId: goal.googleEventId, archived: n.archived });
+    if (goal) rows.push({ goalId: goal._id, noteId: n._id, title: n.title, date: goal.dueDate, googleEventId: goal.googleEventId, dirty: goal.eventDirty, archived: n.archived });
   }
   return rows;
 }
@@ -118,14 +118,19 @@ export const pending = internalQuery({
     return {
       addMilestones: ms.filter((m) => !m.googleEventId).map((m) => ({ id: m._id, title: m.title, date: m.date, yearly: m.yearly })),
       addGoals: goals.filter((r) => !r.archived && r.date && !r.googleEventId).map((r) => ({ goalId: r.goalId, title: r.title, date: r.date! })),
-      dropGoals: goals.filter((r) => r.archived && r.googleEventId).map((r) => ({ goalId: r.goalId, googleEventId: r.googleEventId! })),
+      moveGoals: goals.filter((r) => !r.archived && r.date && r.googleEventId && r.dirty).map((r) => ({ goalId: r.goalId, title: r.title, date: r.date!, googleEventId: r.googleEventId! })),
+      dropGoals: goals.filter((r) => (r.archived || !r.date) && r.googleEventId).map((r) => ({ goalId: r.goalId, googleEventId: r.googleEventId! })),
     };
   },
 });
 
 export const setGoalEvent = internalMutation({
-  args: { goalId: v.id('goals'), googleEventId: v.optional(v.string()) },
-  handler: async (ctx, { goalId, googleEventId }) => { await ctx.db.patch(goalId, { googleEventId }); },
+  args: { goalId: v.id('goals'), googleEventId: v.optional(v.string()), date: v.optional(v.string()) },
+  // `date` is what Google now has; if the goal moved again meanwhile it stays dirty and is pushed next time.
+  handler: async (ctx, { goalId, googleEventId, date }) => {
+    const goal = await ctx.db.get(goalId);
+    if (goal) await ctx.db.patch(goalId, { googleEventId, eventDirty: googleEventId && goal.dueDate !== date ? true : undefined });
+  },
 });
 
 // ponytail: two publishes running at once (hourly + right after a goal change) could create one event twice; add a lock if it ever shows up.
@@ -135,10 +140,10 @@ export const publish = internalAction({
     const c = await ctx.runQuery(internal.calendar.syncCtx, { coupleId });
     if (!c) return;
     const p = await ctx.runQuery(internal.milestones.pending, { coupleId });
-    if (!p.addMilestones.length && !p.addGoals.length && !p.dropGoals.length) return;
+    if (!p.addMilestones.length && !p.addGoals.length && !p.moveGoals.length && !p.dropGoals.length) return;
     const token = await googleToken(c.clerkId);
     for (const m of p.addMilestones) await ctx.runMutation(internal.milestones.setEvent, { id: m.id, googleEventId: await push(token, c.calendarId, m, 'milestone') });
-    for (const r of p.addGoals) await ctx.runMutation(internal.milestones.setGoalEvent, { goalId: r.goalId, googleEventId: await push(token, c.calendarId, { ...r, yearly: false }, 'goal') });
+    for (const r of [...p.addGoals, ...p.moveGoals]) await ctx.runMutation(internal.milestones.setGoalEvent, { goalId: r.goalId, date: r.date, googleEventId: await push(token, c.calendarId, { ...r, yearly: false }, 'goal') });
     for (const r of p.dropGoals) {
       try { await g(token, ev(c.calendarId, r.googleEventId), { method: 'DELETE' }); } catch (e) { if (!gone(e)) throw e; }
       await ctx.runMutation(internal.milestones.setGoalEvent, { goalId: r.goalId });
@@ -153,5 +158,23 @@ export const forget = internalMutation({
     for (const m of await ctx.db.query('milestones').withIndex('by_couple', (q) => q.eq('coupleId', coupleId)).take(100)) await ctx.db.patch(m._id, { googleEventId: undefined });
     for (const r of await goalRows(ctx, coupleId)) if (r.googleEventId) await ctx.db.patch(r.goalId, { googleEventId: undefined });
     await ctx.scheduler.runAfter(0, internal.milestones.publish, { coupleId });
+  },
+});
+
+// Daily (crons.ts). push.send drops it for anyone who has not turned Countdowns on.
+// ponytail: reads every couple's milestones, fine for a handful of couples.
+export const remind = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const today = dublinDate(Date.now());
+    for (const couple of await ctx.db.query('couples').take(20)) {
+      const members = await ctx.db.query('coupleMembers').withIndex('by_couple', (q) => q.eq('coupleId', couple._id)).collect();
+      for (const m of await ctx.db.query('milestones').withIndex('by_couple', (q) => q.eq('coupleId', couple._id)).take(100)) {
+        const next = nextOccurrence(m.date, m.yearly, today);
+        const title = next && countdownText(next.days, m.title);
+        if (!title) continue;
+        for (const x of members) await ctx.scheduler.runAfter(0, internal.push.send, { toId: x.userId, title, channelId: 'default', pref: 'countdowns' });
+      }
+    }
   },
 });

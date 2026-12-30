@@ -7,16 +7,19 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '@convex/_generated/api';
 import { useMutation, useQuery } from 'convex/react';
 
-import { addDays } from '@convex/rules';
+import { addDays, daysBetween, MOODS, nextOccurrence } from '@convex/rules';
 
 import { Avatar, Banner, Button, Cap, Card, Fresh, Logo, MiniMap } from '@/components/ui';
+import { useAskUpdate } from '@/components/AskUpdate';
 import { VisitPrompt } from '@/components/VisitPrompt';
 import { useToast } from '@/components/Toast';
-import { colorHex } from '@/lib/calendar';
-import { ageLabel, distanceLabel, freshness } from '@/lib/freshness';
+import { colorHex, localDate } from '@/lib/calendar';
+import { useCycleSync } from '@/lib/cycleSync';
+import { ageLabel, distanceLabel, freshness, stayLabel } from '@/lib/freshness';
 import { HEAT } from '@/lib/heat';
 import { enterNaughty } from '@/lib/lock';
 import { useNow } from '@/lib/now';
+import { usePostWidgetSync } from '@/lib/postWidget';
 import { Icon } from '@/components/Icon';
 
 const COL = { outfit: '#E2546B', food: '#E3A21A', general: '#4A63D9' } as const;
@@ -50,6 +53,7 @@ function PartnerCard({ name }: { name: string }) {
   }
   const ageMs = Math.max(0, now - p.recordedAt);
   const f = freshness(ageMs);
+  const stay = stayLabel(p.placeName, p.stillSince, now);
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${name}, ${ageLabel(ageMs)}. Open details`} onPress={() => router.push('/partner')} className="rounded-[28px] border border-line bg-surf p-5 active:opacity-90">
       <View className="flex-row items-center justify-between">
@@ -72,17 +76,17 @@ function PartnerCard({ name }: { name: string }) {
           {data.distanceM === null ? '—' : `${f === 'stale' ? '≈ ' : ''}${distanceLabel(data.distanceM)}`}
         </Text>
         <Text className="pb-1.5 text-[13px] text-muted">{f === 'stale' ? 'last known' : 'away'}</Text>
-        {!!p.mood && f !== 'stale' && (
+        {!!data.mood && (
           <View className="ml-auto h-[30px] flex-row items-center gap-1.5 rounded-full border border-line bg-surf px-3">
             <Icon name="smile" size={15} color="ink" />
-            <Text className="text-[13px] font-semibold text-ink">{p.mood}</Text>
+            <Text className="text-[13px] font-semibold text-ink">{data.mood}</Text>
           </View>
         )}
       </View>
-      {p.placeName && (
+      {!!stay && (
         <View className="mt-2 flex-row items-center gap-2">
           <Icon name="pin" size={16} color="muted" />
-          <Text className="text-[13px] text-muted">At {p.placeName}</Text>
+          <Text className="text-[13px] text-muted">{stay}</Text>
         </View>
       )}
       {f !== 'stale' && <View className="mt-4"><MiniMap her={p} me={data.me} /></View>}
@@ -90,17 +94,19 @@ function PartnerCard({ name }: { name: string }) {
   );
 }
 
-function StaleHelp({ name }: { name: string }) {
-  const request = useMutation(api.refresh.request);
+function StaleHelp({ name, lastAt }: { name: string; lastAt: number }) {
+  const { ask, line, asking } = useAskUpdate(lastAt);
   const [toast, toastNode] = useToast(2600);
   return (
     <>
-      <Banner kind="warn">{name} may be offline. Their phone hasn’t reported for a while.</Banner>
+      <Banner kind="warn">{name}’s phone hasn’t checked in for a while.</Banner>
+      {line && <Banner kind="info">{line}</Banner>}
       <Button
         kind="sec"
         label="Ask for a fresh location"
         icon={<Icon name="refresh" size={18} color="ink" />}
-        onPress={() => request().then((r) => toast(r.sent ? `Asked ${name}’s phone for a fresh location` : 'Just asked. Try again in a moment'), () => toast('Couldn’t reach the server'))}
+        disabled={asking}
+        onPress={() => ask().then((m) => m && toast(m))}
       />
       {toastNode}
     </>
@@ -198,6 +204,7 @@ function when(start: string, allDay: boolean, now: number) {
 
 function EventCard() {
   const e = useQuery(api.calendar.next);
+  const own = useQuery(api.users.me)?.couple?.calendarColor;
   const now = useNow(60_000);
   if (e === undefined) return null;
   if (e === null) {
@@ -209,7 +216,7 @@ function EventCard() {
     );
   }
   const w = when(e.start, e.allDay, now);
-  const c = colorHex(e.colorId);
+  const c = colorHex(e.colorId, own);
   return (
     <Card onPress={() => router.push('/calendar')} label={`${e.title}, ${w.text}, ${w.left} to go`} className="flex-row items-center gap-3">
       <View className="size-11 items-center justify-center rounded-[14px]" style={{ backgroundColor: `${c}22` }}><Icon name="cake" size={22} color={c} /></View>
@@ -221,6 +228,28 @@ function EventCard() {
         <Text className="font-serif text-[26px] font-semibold text-ink">{w.left}</Text>
         <Text className="text-[13px] text-muted">to go</Text>
       </View>
+    </Card>
+  );
+}
+
+function MoodPicker({ mine }: { mine: string | undefined }) {
+  const set = useMutation(api.users.setMood);
+  const [toast, toastNode] = useToast(2600);
+  const pick = (mood: string | null) => set({ mood }).catch(() => toast('Couldn’t save. Check your connection'));
+  return (
+    <Card className="gap-2">
+      <Cap>Your mood</Cap>
+      <View accessibilityRole="radiogroup" className="flex-row items-center justify-between">
+        {MOODS.map((m) => (
+          <Pressable key={m} accessibilityRole="radio" accessibilityLabel={`Mood ${m}`} accessibilityState={{ selected: mine === m }} onPress={() => pick(m)} className={`size-11 items-center justify-center rounded-full ${mine === m ? 'border-[1.5px] border-ink bg-soft' : ''}`}>
+            <Text className="text-[22px]">{m}</Text>
+          </Pressable>
+        ))}
+        <Pressable accessibilityRole="button" accessibilityLabel="Clear mood" disabled={!mine} onPress={() => pick(null)} className={`size-11 items-center justify-center ${mine ? '' : 'opacity-30'}`}>
+          <Icon name="x" size={18} color="muted" />
+        </Pressable>
+      </View>
+      {toastNode}
     </Card>
   );
 }
@@ -256,12 +285,60 @@ function LatestMoment({ name }: { name: string }) {
   );
 }
 
+// The next milestone or anniversary counting down; nothing to show until one is added.
+function MilestoneCard() {
+  const data = useQuery(api.milestones.list);
+  const today = localDate(useNow(60_000));
+  const next = (data?.milestones ?? [])
+    .flatMap((m) => { const n = nextOccurrence(m.date, m.yearly, today); return n ? [{ ...n, title: m.title, years: m.yearly ? Math.round(daysBetween(m.date, n.date) / 365.25) : 0 }] : []; })
+    .sort((a, b) => a.days - b.days)[0];
+  if (!next) return null;
+  const when = new Date(`${next.date}T12:00:00`).toLocaleDateString('en-IE', { weekday: 'short', day: 'numeric', month: 'short' });
+  const sub = next.years ? `${when} · ${next.years} ${next.years === 1 ? 'year' : 'years'}` : when;
+  return (
+    <Card onPress={() => router.push('/milestones')} label={`${next.title}, ${next.days === 0 ? 'today' : `in ${next.days} days`}, ${sub}`} className="flex-row items-center gap-3">
+      <View className="size-11 items-center justify-center rounded-[14px] bg-her/10"><Icon name="heart" size={22} color="ink" /></View>
+      <View className="flex-1">
+        <Text numberOfLines={1} className="font-bold text-ink">{next.title}</Text>
+        <Text className="text-[13px] text-muted">{sub}</Text>
+      </View>
+      {next.days === 0 ? <Text className="font-serif text-[22px] font-semibold text-ink">Today</Text> : (
+        <View className="items-center">
+          <Text className="font-serif text-[26px] font-semibold text-ink">{next.days}</Text>
+          <Text className="text-[13px] text-muted">{next.days === 1 ? 'day' : 'days'}</Text>
+        </View>
+      )}
+    </Card>
+  );
+}
+
+// Only while they share it. An estimate, said as one.
+function CycleCard({ name }: { name: string }) {
+  const data = useQuery(api.cycle.partner);
+  const today = localDate(useNow(60_000));
+  if (!data?.last) return null;
+  const days = data.next ? daysBetween(today, data.next) : null;
+  const title = days === null ? 'Not enough history for an estimate' : days > 1 ? `Period likely in ~${days} days (estimate)` : days >= -1 ? 'Period likely about now (estimate)' : `Period expected ~${-days} days ago (estimate)`;
+  const { startDate, flow } = data.last;
+  return (
+    <Card className="flex-row items-center gap-3">
+      <Icon name="drop" size={20} color="ink" />
+      <View className="flex-1">
+        <Text className="font-bold text-ink">{title}</Text>
+        <Text className="text-[13px] text-muted">{`${name} · last started ${new Date(`${startDate}T12:00:00`).toLocaleDateString('en-IE', { day: 'numeric', month: 'short' })}${flow ? ` · ${flow} flow` : ''}`}</Text>
+      </View>
+    </Card>
+  );
+}
+
 export default function Home() {
   const { top } = useSafeAreaInsets();
   const me = useQuery(api.users.me);
   const pair = useQuery(api.locations.pair);
   const name = me?.member?.partnerNickname ?? me?.partner?.name ?? 'Partner';
   const now = useNow();
+  usePostWidgetSync();
+  useCycleSync();
   const stale = !!pair?.partner && freshness(Math.max(0, now - pair.partner.recordedAt)) === 'stale';
   return (
     <ScrollView className="bg-bg" contentContainerClassName="gap-3 px-4 pb-8" contentContainerStyle={{ paddingTop: top + 6 }}>
@@ -284,10 +361,13 @@ export default function Home() {
       </View>
       <VisitPrompt />
       <PartnerCard name={name} />
-      {stale && <StaleHelp name={name} />}
+      {stale && <StaleHelp name={name} lastAt={pair.partner!.recordedAt} />}
       <NudgeButton name={name} />
+      <MoodPicker mine={me?.user.mood} />
       <MetCard />
       <EventCard />
+      <MilestoneCard />
+      <CycleCard name={name} />
       <TipCard />
       <Card onPress={() => router.push('/together')} label="Together: challenges and quizzes" className="flex-row items-center gap-3">
         <Icon name="heart" size={20} color="ink" />
@@ -295,6 +375,11 @@ export default function Home() {
         <Icon name="chev" size={17} color="muted" />
       </Card>
       <LatestMoment name={name} />
+      <Card onPress={() => router.push('/post/new')} label="Send a photo, note or doodle to their widget" className="flex-row items-center gap-3">
+        <Icon name="brush" size={20} color="ink" />
+        <Text className="flex-1 font-bold text-ink">Send to their widget</Text>
+        <Icon name="chev" size={17} color="muted" />
+      </Card>
     </ScrollView>
   );
 }

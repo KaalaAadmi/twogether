@@ -41,6 +41,18 @@ http.route({
   }),
 });
 
+// The partner's newest widget post, for a phone woken in the background.
+http.route({
+  path: '/latest-post',
+  method: 'POST',
+  handler: httpAction(async (ctx, req) => {
+    const key = req.headers.get('authorization')?.replace(/^Bearer /, '') ?? '';
+    if (!/^[0-9a-f]{64}$/.test(key)) return new Response('unauthorized', { status: 401 });
+    const found = await ctx.runQuery(internal.posts.forDevice, { uploadKeyHash: await sha256Hex(key) });
+    return found ? Response.json(found) : new Response('unauthorized', { status: 401 });
+  }),
+});
+
 // Google Calendar push: the body is empty, so only the headers matter. The channel token proves the ping is ours.
 http.route({
   path: '/calendar-webhook',
